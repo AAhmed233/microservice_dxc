@@ -2,33 +2,80 @@
 
 Projet de stage : refonte d'une application bancaire vers une architecture microservices. Backend Spring Boot, gateway HAProxy, communication asynchrone RabbitMQ. Construit de zéro (pas de migration d'un legacy réel — cadre pédagogique du stage).
 
+## 0. Résumé du projet
+
+Ce qui a été mis en place de bout en bout :
+
+- **5 microservices Spring Boot** indépendants (`auth`, `accounts`, `payments`, `cards`, `loans`), chacun avec sa propre base PostgreSQL, son propre Dockerfile et sa propre suite de tests (JUnit + Mockito, Testcontainers sur `accounts-service`).
+- **Authentification centralisée sans état** : `auth-service` signe des JWT en RS256 ; les 4 autres services valident les tokens localement via la clé publique exposée en JWKS, sans appel réseau à chaque requête ni secret partagé.
+- **Communication asynchrone** entre `payments-service` et `accounts-service` via RabbitMQ (événement `payment.created`), pour découpler le virement du débit/crédit des comptes.
+- **Un point d'entrée public unique** : gateway HAProxy (`:8080`) qui route par préfixe d'URL vers le bon service ; tous les microservices restent injoignables depuis l'extérieur du réseau Docker.
+- **Frontend de test** (`web-frontend`, `:8090`) : console HTML/JS vanilla pour exercer les 5 APIs et visualiser les requêtes/réponses en direct.
+- **Orchestration Docker Compose** : 12 conteneurs (5 services + 5 bases + RabbitMQ + HAProxy), healthchecks sur toutes les bases, build multi-stage à partir du code source (pas besoin de Java/Maven en local).
+- **Qualité & sécurité** : SonarQube Community en local (analyse statique, Quality Gate), Trivy pour le scan de vulnérabilités des images Docker.
+- **Portage sur une nouvelle machine** : redéploiement complet testé sur un second PC (installation de Docker Desktop + WSL2, `docker compose up -d --build`, vérification des endpoints), puis publication du code sur GitHub (dépôt nettoyé des artefacts de build et de la config locale via `.gitignore`).
+
 ## 1. Architecture
 
-```
-Client Web / Mobile
-        │
-        ▼
-┌─────────────────────┐
-│   HAProxy Gateway    │  port unique public : 8080
-│  (routage par prefix)│
-└──────────┬───────────┘
-           │
-   ┌───────┼────────────────────┬─────────────┬─────────────┐
-   ▼       ▼                    ▼             ▼             ▼
-auth-svc  accounts-svc     payments-svc   cards-svc     loans-svc
-:8082      :8081              :8083         :8084         :8085
-   │          │                   │             │             │
-   │          └──────┐   ┌────────┘             │             │
-   │                 ▼   ▼                      │             │
-   │            RabbitMQ (topic exchange)        │             │
-   │            "payments.exchange"              │             │
-   │                                              │             │
-   ▼          ▼                ▼                ▼             ▼
-auth-db  accounts-db     payments-db       cards-db      loans-db
-(PostgreSQL, une base dediee par service — aucun partage direct)
+### Vue d'ensemble des microservices
+
+| Service | Port | Rôle métier |
+|---|---|---|
+| **auth-service** | 8082 | Authentifie les utilisateurs et délivre les JWT RS256 ; expose la clé publique (JWKS) utilisée par tous les autres services pour vérifier les tokens sans secret partagé |
+| **accounts-service** | 8081 | Gère les comptes bancaires (création, consultation, IBAN, solde) ; débite/crédite automatiquement les comptes en écoutant les événements de virement sur RabbitMQ |
+| **payments-service** | 8083 | Crée et consulte les virements entre comptes ; publie un événement `payment.created` sur RabbitMQ au lieu d'appeler `accounts-service` directement |
+| **cards-service** | 8084 | Gère les cartes bancaires liées à un compte (création avec plafond journalier, consultation, blocage/opposition) ; ne stocke jamais de PAN/CVV en clair |
+| **loans-service** | 8085 | Simule et crée des prêts (montant, taux, durée) et calcule la mensualité par amortissement classique |
+| **web-frontend** | 8090 | Console de test statique (HTML/JS vanilla), hors gateway, qui appelle les 5 services ci-dessus via HAProxy pour démontrer les flux bout en bout |
+
+### Diagramme de communication
+
+```mermaid
+flowchart TB
+    Client(["Client Web / Mobile"])
+    FE["web-frontend :8090\n(console de test)"]
+    GW["HAProxy Gateway :8080\n(routage par préfixe, CORS)"]
+
+    Auth["auth-service :8082"]
+    Accounts["accounts-service :8081"]
+    Payments["payments-service :8083"]
+    Cards["cards-service :8084"]
+    Loans["loans-service :8085"]
+
+    AuthDB[("auth-db")]
+    AccountsDB[("accounts-db")]
+    PaymentsDB[("payments-db")]
+    CardsDB[("cards-db")]
+    LoansDB[("loans-db")]
+
+    MQ{{"RabbitMQ\npayments.exchange"}}
+
+    Client --> FE
+    Client --> GW
+    FE -. appels REST .-> GW
+
+    GW -->|"/auth/*"| Auth
+    GW -->|"/payments/*"| Payments
+    GW -->|"/cards/*"| Cards
+    GW -->|"/loans/*"| Loans
+    GW -->|"défaut"| Accounts
+
+    Auth --> AuthDB
+    Accounts --> AccountsDB
+    Payments --> PaymentsDB
+    Cards --> CardsDB
+    Loans --> LoansDB
+
+    Payments -.->|"publie payment.created"| MQ
+    MQ -.->|"consomme (débit/crédit)"| Accounts
+
+    Accounts -.->|"vérifie JWT via JWKS"| Auth
+    Payments -.->|"vérifie JWT via JWKS"| Auth
+    Cards -.->|"vérifie JWT via JWKS"| Auth
+    Loans -.->|"vérifie JWT via JWKS"| Auth
 ```
 
-`web-frontend` (port 8090) est une console de test statique, exposée séparément — ce n'est pas une API métier, donc elle ne passe pas par le gateway HAProxy.
+**Légende :** traits pleins = appels HTTP synchrones (client → gateway → service, ou service → sa base) ; traits pointillés = communication asynchrone (RabbitMQ) et vérification JWT (aucun appel réseau réel, juste la clé publique récupérée une fois via JWKS).
 
 **Principes appliqués :**
 - **Un seul port public** (HAProxy `:8080`) — tous les services restent sur le réseau Docker interne (`backend-network`), non joignables depuis l'extérieur.
