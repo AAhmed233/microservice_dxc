@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Banking Demo — Console de test</title>
+<style>
+  :root {
+    --bg: #f4f6f8;
+    --panel: #ffffff;
+    --border: #d9dfe4;
+    --text: #1f2933;
+    --text-muted: #6b7684;
+    --accent: #0f5c9c;
+    --accent-dark: #0a4477;
+    --ok: #1a7f4b;
+    --error: #b3261e;
+    --mono: "Consolas", "SFMono-Regular", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    overflow-x: hidden;
+  }
+  header {
+    background: var(--accent-dark);
+    color: white;
+    padding: 14px 24px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .status { font-size: 12px; opacity: 0.85; }
+  #logoutBtn {
+    background: rgba(255,255,255,0.15);
+    color: white;
+    border: 1px solid rgba(255,255,255,0.3);
+    padding: 6px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    display: none;
+  }
+  #logoutBtn:hover { background: rgba(255,255,255,0.25); }
+
+  main {
+    max-width: 1100px;
+    margin: 24px auto;
+    padding: 0 16px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  #loginPanel {
+    max-width: 380px;
+    margin: 60px auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 28px;
+  }
+  #loginPanel h2 { margin-top: 0; font-size: 18px; }
+  #loginPanel p.hint { font-size: 12.5px; color: var(--text-muted); margin-top: -6px; }
+
+  #app { display: none; }
+
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 2px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .tab-btn {
+    background: none;
+    border: none;
+    padding: 10px 18px;
+    font-size: 14px;
+    cursor: pointer;
+    color: var(--text-muted);
+    border-bottom: 2px solid transparent;
+    margin-bottom: -2px;
+  }
+  .tab-btn.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    display: none;
+  }
+  .panel.active { display: block; }
+  .panel h3 { margin-top: 0; font-size: 15px; }
+
+  .row { display: flex; gap: 24px; flex-wrap: wrap; }
+  .card {
+    flex: 1;
+    min-width: 240px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+  }
+  .card h4 { margin: 0 0 10px 0; font-size: 13px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+
+  label { display: block; font-size: 12.5px; color: var(--text-muted); margin: 8px 0 3px; }
+  input {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 13.5px;
+  }
+  button.action {
+    margin-top: 12px;
+    background: var(--accent);
+    color: white;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13.5px;
+  }
+  button.action:hover { background: var(--accent-dark); }
+  button.action.secondary {
+    background: white;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+  }
+
+  .result {
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    background: #f0f3f5;
+    border-radius: 6px;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    min-height: 20px;
+  }
+
+  #log {
+    background: #10161c;
+    color: #c8d3dc;
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+  #log h3 { color: #8fa3b3; font-size: 12px; margin: 0 0 8px 0; text-transform: uppercase; letter-spacing: 0.05em; }
+  .log-entry { padding: 3px 0; border-bottom: 1px solid #1c252c; word-break: break-all; overflow-wrap: anywhere; }
+  .log-status-2 { color: #6fcf97; }
+  .log-status-4 { color: #f2c94c; }
+  .log-status-5 { color: #eb5757; }
+  .log-status-0 { color: #eb5757; }
+
+  #errorMsg { color: var(--error); font-size: 13px; min-height: 18px; margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Banking Demo — Console de test</h1>
+  <div style="display:flex; align-items:center; gap:14px;">
+    <span class="status" id="statusText">non connecte</span>
+    <button id="logoutBtn" onclick="logout()">Deconnexion</button>
+  </div>
+</header>
+
+<main>
+
+  <div id="loginPanel">
+    <h2>Connexion</h2>
+    <p class="hint">Compte demo seede par auth-service : demo / demo1234</p>
+    <label>Nom d'utilisateur</label>
+    <input id="loginUsername" value="demo">
+    <label>Mot de passe</label>
+    <input id="loginPassword" type="password" value="demo1234">
+    <button class="action" onclick="login()" style="width:100%">Se connecter</button>
+    <div id="errorMsg"></div>
+  </div>
+
+  <div id="app">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="accounts" onclick="switchTab('accounts')">Comptes</button>
+      <button class="tab-btn" data-tab="payments" onclick="switchTab('payments')">Virements</button>
+      <button class="tab-btn" data-tab="cards" onclick="switchTab('cards')">Cartes</button>
+      <button class="tab-btn" data-tab="loans" onclick="switchTab('loans')">Prets</button>
+    </div>
+
+    <div class="panel active" id="tab-accounts">
+      <h3>accounts-service</h3>
+      <div class="row">
+        <div class="card">
+          <h4>Creer un compte</h4>
+          <label>IBAN</label>
+          <input id="accIban" value="FR7630006000011234567890189">
+          <label>Solde initial</label>
+          <input id="accBalance" value="1000.00">
+          <button class="action" onclick="createAccount()">POST /accounts</button>
+          <div class="result" id="accCreateResult"></div>
+        </div>
+        <div class="card">
+          <h4>Consulter un compte</h4>
+          <label>ID du compte</label>
+          <input id="accGetId" value="1">
+          <button class="action secondary" onclick="getAccount()">GET /accounts/:id</button>
+          <div class="result" id="accGetResult"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="tab-payments">
+      <h3>payments-service</h3>
+      <div class="row">
+        <div class="card">
+          <h4>Nouveau virement</h4>
+          <label>Compte source (ID)</label>
+          <input id="payFrom" value="1">
+          <label>Compte destination (ID)</label>
+          <input id="payTo" value="2">
+          <label>Montant</label>
+          <input id="payAmount" value="100.00">
+          <button class="action" onclick="createPayment()">POST /payments</button>
+          <div class="result" id="payCreateResult"></div>
+          <p style="font-size:11.5px;color:var(--text-muted);margin-bottom:0">Publie un evenement RabbitMQ, consomme par accounts-service pour debiter/crediter.</p>
+        </div>
+        <div class="card">
+          <h4>Consulter un virement</h4>
+          <label>ID du virement</label>
+          <input id="payGetId" value="1">
+          <button class="action secondary" onclick="getPayment()">GET /payments/:id</button>
+          <div class="result" id="payGetResult"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="tab-cards">
+      <h3>cards-service</h3>
+      <div class="row">
+        <div class="card">
+          <h4>Creer une carte</h4>
+          <label>Compte associe (ID)</label>
+          <input id="cardAccountId" value="1">
+          <label>Plafond journalier</label>
+          <input id="cardLimit" value="500.00">
+          <button class="action" onclick="createCard()">POST /cards</button>
+          <div class="result" id="cardCreateResult"></div>
+        </div>
+        <div class="card">
+          <h4>Consulter / bloquer</h4>
+          <label>ID de la carte</label>
+          <input id="cardGetId" value="1">
+          <button class="action secondary" onclick="getCard()">GET /cards/:id</button>
+          <button class="action secondary" onclick="blockCard()" style="margin-left:6px">Opposition</button>
+          <div class="result" id="cardGetResult"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="tab-loans">
+      <h3>loans-service</h3>
+      <div class="row">
+        <div class="card">
+          <h4>Simuler / creer un pret</h4>
+          <label>Compte associe (ID)</label>
+          <input id="loanAccountId" value="1">
+          <label>Montant emprunte</label>
+          <input id="loanPrincipal" value="10000">
+          <label>Taux annuel (%)</label>
+          <input id="loanRate" value="6">
+          <label>Duree (mois)</label>
+          <input id="loanTerm" value="12">
+          <button class="action" onclick="createLoan()">POST /loans</button>
+          <div class="result" id="loanCreateResult"></div>
+        </div>
+        <div class="card">
+          <h4>Consulter un pret</h4>
+          <label>ID du pret</label>
+          <input id="loanGetId" value="1">
+          <button class="action secondary" onclick="getLoan()">GET /loans/:id</button>
+          <div class="result" id="loanGetResult"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="log">
+      <h3>Journal des appels API</h3>
+      <div id="logEntries"></div>
+    </div>
+  </div>
+
+</main>
+
+<script>
+const API_BASE = 'http://localhost:8080';
+let token = sessionStorage.getItem('bankdemo_token') || null;
+
+function logActivity(method, path, status, data) {
+  const entries = document.getElementById('logEntries');
+  const cls = status === 0 ? 'log-status-0' : 'log-status-' + Math.floor(status / 100);
+  const div = document.createElement('div');
+  div.className = 'log-entry';
+  const time = new Date().toLocaleTimeString();
+  const preview = data ? JSON.stringify(data).slice(0, 140) : '';
+  div.innerHTML = `<span class="${cls}">[${time}] ${method} ${path} -> ${status || 'ERR'}</span> ${preview}`;
+  entries.prepend(div);
+}
+
+async function apiCall(method, path, body, useAuth = true) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (useAuth && token) headers['Authorization'] = 'Bearer ' + token;
+  let res, data = null;
+  try {
+    res = await fetch(API_BASE + path, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    try { data = await res.json(); } catch (e) { data = null; }
+    logActivity(method, path, res.status, data);
+    return { status: res.status, data };
+  } catch (e) {
+    logActivity(method, path, 0, { error: e.message });
+    return { status: 0, data: { error: e.message } };
+  }
+}
+
+async function login() {
+  const username = document.getElementById('loginUsername').value;
+  const password = document.getElementById('loginPassword').value;
+  const { status, data } = await apiCall('POST', '/auth/login', { username, password }, false);
+  const errorEl = document.getElementById('errorMsg');
+  if (status === 200 && data && data.accessToken) {
+    token = data.accessToken;
+    sessionStorage.setItem('bankdemo_token', token);
+    errorEl.textContent = '';
+    showApp();
+  } else {
+    errorEl.textContent = 'Echec de connexion (HTTP ' + status + '). Verifie que la stack Docker tourne.';
+  }
+}
+
+function logout() {
+  token = null;
+  sessionStorage.removeItem('bankdemo_token');
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('loginPanel').style.display = 'block';
+  document.getElementById('logoutBtn').style.display = 'none';
+  document.getElementById('statusText').textContent = 'non connecte';
+}
+
+function showApp() {
+  document.getElementById('loginPanel').style.display = 'none';
+  document.getElementById('app').style.display = 'block';
+  document.getElementById('logoutBtn').style.display = 'inline-block';
+  document.getElementById('statusText').textContent = 'connecte (demo)';
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+}
+
+function show(elId, status, data) {
+  document.getElementById(elId).textContent = 'HTTP ' + status + '\n' + JSON.stringify(data, null, 2);
+}
+
+async function createAccount() {
+  const iban = document.getElementById('accIban').value;
+  const balance = parseFloat(document.getElementById('accBalance').value);
+  const { status, data } = await apiCall('POST', '/accounts', { iban, balance });
+  show('accCreateResult', status, data);
+}
+async function getAccount() {
+  const id = document.getElementById('accGetId').value;
+  const { status, data } = await apiCall('GET', '/accounts/' + id);
+  show('accGetResult', status, data);
+}
+
+async function createPayment() {
+  const fromAccountId = parseInt(document.getElementById('payFrom').value);
+  const toAccountId = parseInt(document.getElementById('payTo').value);
+  const amount = parseFloat(document.getElementById('payAmount').value);
+  const { status, data } = await apiCall('POST', '/payments', { fromAccountId, toAccountId, amount });
+  show('payCreateResult', status, data);
+}
+async function getPayment() {
+  const id = document.getElementById('payGetId').value;
+  const { status, data } = await apiCall('GET', '/payments/' + id);
+  show('payGetResult', status, data);
+}
+
+async function createCard() {
+  const accountId = parseInt(document.getElementById('cardAccountId').value);
+  const dailyLimit = parseFloat(document.getElementById('cardLimit').value);
+  const { status, data } = await apiCall('POST', '/cards', { accountId, dailyLimit });
+  show('cardCreateResult', status, data);
+}
+async function getCard() {
+  const id = document.getElementById('cardGetId').value;
+  const { status, data } = await apiCall('GET', '/cards/' + id);
+  show('cardGetResult', status, data);
+}
+async function blockCard() {
+  const id = document.getElementById('cardGetId').value;
+  const { status, data } = await apiCall('POST', '/cards/' + id + '/block');
+  show('cardGetResult', status, data);
+}
+
+async function createLoan() {
+  const accountId = parseInt(document.getElementById('loanAccountId').value);
+  const principal = parseFloat(document.getElementById('loanPrincipal').value);
+  const annualInterestRate = parseFloat(document.getElementById('loanRate').value);
+  const termMonths = parseInt(document.getElementById('loanTerm').value);
+  const { status, data } = await apiCall('POST', '/loans', { accountId, principal, annualInterestRate, termMonths });
+  show('loanCreateResult', status, data);
+}
+async function getLoan() {
+  const id = document.getElementById('loanGetId').value;
+  const { status, data } = await apiCall('GET', '/loans/' + id);
+  show('loanGetResult', status, data);
+}
+
+if (token) showApp();
+</script>
+
+</body>
+</html>

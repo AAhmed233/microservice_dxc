@@ -1,0 +1,24 @@
+# Maven build artifacts
+target/
+*.class
+
+# Claude Code local config (machine-specific)
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+.claude/*.lock
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Env / secrets
+.env
+.env.*

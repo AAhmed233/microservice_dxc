@@ -1,0 +1,171 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend-network
+
+  haproxy:
+    image: haproxy:2.9
+    container_name: haproxy
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    networks:
+      - backend-network
+
+  accounts-db:
+    image: postgres:16
+    container_name: accounts-db
+    environment:
+      POSTGRES_DB: accounts
+      POSTGRES_USER: accounts
+      POSTGRES_PASSWORD: accounts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U accounts -d accounts"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend-network
+
+  accounts-service:
+    build: ./services/accounts-service
+    container_name: accounts-service
+    depends_on:
+      accounts-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend-network
+
+  auth-db:
+    image: postgres:16
+    container_name: auth-db
+    environment:
+      POSTGRES_DB: auth
+      POSTGRES_USER: auth
+      POSTGRES_PASSWORD: auth
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth -d auth"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend-network
+
+  auth-service:
+    build: ./services/auth-service
+    container_name: auth-service
+    depends_on:
+      auth-db:
+        condition: service_healthy
+    networks:
+      - backend-network
+
+  payments-db:
+    image: postgres:16
+    container_name: payments-db
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend-network
+
+  payments-service:
+    build: ./services/payments-service
+    container_name: payments-service
+    depends_on:
+      payments-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - backend-network
+
+  cards-db:
+    image: postgres:16
+    container_name: cards-db
+    environment:
+      POSTGRES_DB: cards
+      POSTGRES_USER: cards
+      POSTGRES_PASSWORD: cards
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cards -d cards"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend-network
+
+  cards-service:
+    build: ./services/cards-service
+    container_name: cards-service
+    depends_on:
+      cards-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    networks:
+      - backend-network
+
+  loans-db:
+    image: postgres:16
+    container_name: loans-db
+    environment:
+      POSTGRES_DB: loans
+      POSTGRES_USER: loans
+      POSTGRES_PASSWORD: loans
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loans -d loans"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend-network
+
+  loans-service:
+    build: ./services/loans-service
+    container_name: loans-service
+    depends_on:
+      loans-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    networks:
+      - backend-network
+
+  web-frontend:
+    build: ./services/web-frontend
+    container_name: web-frontend
+    ports:
+      - "8090:8090"
+    networks:
+      - backend-network
+
+networks:
+  backend-network:
+    driver: bridge
