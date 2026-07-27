@@ -20,5 +20,8 @@ public class DemoUserSeeder implements CommandLineRunner {
         if (userRepository.findByUsername("demo").isEmpty()) {
             userRepository.save(new User("demo", passwordEncoder.encode("demo1234"), "ROLE_USER"));
         }
+        if (userRepository.findByUsername("admin").isEmpty()) {
+            userRepository.save(new User("admin", passwordEncoder.encode("admin1234"), "ROLE_ADMIN"));
+        }
     }
 }

@@ -34,6 +34,16 @@ public class AuthController {
         this.expirationMinutes = expirationMinutes;
     }
 
+    @PostMapping("/register")
+    public ResponseEntity<Void> register(@Valid @RequestBody RegisterRequest request) {
+        if (userRepository.findByUsername(request.username()).isPresent()) {
+            return ResponseEntity.status(409).build();
+        }
+        User user = new User(request.username(), passwordEncoder.encode(request.password()), "ROLE_USER");
+        userRepository.save(user);
+        return ResponseEntity.status(201).build();
+    }
+
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) throws Exception {
         return userRepository.findByUsername(request.username())

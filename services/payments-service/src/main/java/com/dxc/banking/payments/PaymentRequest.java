@@ -7,6 +7,6 @@ import java.math.BigDecimal;
 
 public record PaymentRequest(
         @NotNull Long fromAccountId,
-        @NotNull Long toAccountId,
+        @NotNull Long beneficiaryId,
         @NotNull @DecimalMin(value = "0.01") BigDecimal amount) {
 }

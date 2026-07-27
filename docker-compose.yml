@@ -166,6 +166,16 @@ services:
     networks:
       - backend-network
 
+  web-app:
+    build: ./services/web-app
+    container_name: web-app
+    ports:
+      - "8091:80"
+    depends_on:
+      - haproxy
+    networks:
+      - backend-network
+
 networks:
   backend-network:
     driver: bridge

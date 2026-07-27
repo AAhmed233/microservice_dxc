@@ -20,6 +20,8 @@ public class Account {
 
     private BigDecimal balance;
 
+    private String ownerUsername;
+
     protected Account() {
     }
 
@@ -27,6 +29,12 @@ public class Account {
     public Account(@JsonProperty("iban") String iban, @JsonProperty("balance") BigDecimal balance) {
         this.iban = iban;
         this.balance = balance;
+    }
+
+    public Account(String iban, BigDecimal balance, String ownerUsername) {
+        this.iban = iban;
+        this.balance = balance;
+        this.ownerUsername = ownerUsername;
     }
 
     public Long getId() {
@@ -39,6 +47,10 @@ public class Account {
 
     public BigDecimal getBalance() {
         return balance;
+    }
+
+    public String getOwnerUsername() {
+        return ownerUsername;
     }
 
     public void debit(BigDecimal amount) {
