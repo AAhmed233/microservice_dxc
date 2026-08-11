@@ -1,0 +1,59 @@
+# Remplace HAProxy comme point d'entree unique de l'API (equivalent de haproxy/haproxy.cfg).
+# Traefik est fourni par defaut avec k3s, pas besoin de l'installer.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: cors-headers
+  namespace: banking
+spec:
+  headers:
+    accessControlAllowOriginList: ["*"]
+    accessControlAllowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+    accessControlAllowHeaders: ["Content-Type", "Authorization"]
+    accessControlMaxAge: 100
+    addVaryHeader: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: banking-api
+  namespace: banking
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: banking-cors-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - path: /auth
+            pathType: Prefix
+            backend:
+              service: { name: auth-service, port: { number: 8082 } }
+          - path: /payments
+            pathType: Prefix
+            backend:
+              service: { name: payments-service, port: { number: 8083 } }
+          - path: /beneficiaries
+            pathType: Prefix
+            backend:
+              service: { name: payments-service, port: { number: 8083 } }
+          - path: /cards
+            pathType: Prefix
+            backend:
+              service: { name: cards-service, port: { number: 8084 } }
+          - path: /card-requests
+            pathType: Prefix
+            backend:
+              service: { name: cards-service, port: { number: 8084 } }
+          - path: /loans
+            pathType: Prefix
+            backend:
+              service: { name: loans-service, port: { number: 8085 } }
+          - path: /loan-requests
+            pathType: Prefix
+            backend:
+              service: { name: loans-service, port: { number: 8085 } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: accounts-service, port: { number: 8081 } }

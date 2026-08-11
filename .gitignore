@@ -16,9 +16,15 @@ target/
 .DS_Store
 Thumbs.db
 
+# Fichiers de verrouillage Word (temporaires, crees quand un .docx est ouvert)
+~$*
+
 # Logs
 *.log
 
 # Env / secrets
 .env
 .env.*
+
+# Backups locaux (dumps de donnees, jamais dans le repo)
+backups/

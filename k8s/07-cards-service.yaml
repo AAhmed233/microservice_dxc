@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cards-service
+  namespace: banking
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: cards-service }
+  template:
+    metadata:
+      labels: { app: cards-service }
+    spec:
+      containers:
+        - name: cards-service
+          image: dxc-cards-service:latest
+          imagePullPolicy: Never
+          ports: [{ containerPort: 8084 }]
+          startupProbe:
+            httpGet: { path: /actuator/health, port: 8084 }
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8084 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 8084 }
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cards-service
+  namespace: banking
+spec:
+  selector: { app: cards-service }
+  ports: [{ port: 8084, targetPort: 8084 }]
