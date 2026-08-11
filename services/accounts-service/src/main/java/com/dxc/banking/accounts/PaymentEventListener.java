@@ -19,6 +19,6 @@ public class PaymentEventListener {
     @RabbitListener(queues = "${payments.queue}")
     public void onPaymentCreated(PaymentCreatedEvent event) {
         log.info("Received payment.created event: {}", event);
-        accountBalanceService.applyPayment(event.fromAccountId(), event.toAccountId(), event.amount());
+        accountBalanceService.applyPayment(event.paymentId(), event.fromAccountId(), event.toAccountId(), event.amount());
     }
 }

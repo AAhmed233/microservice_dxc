@@ -1,0 +1,233 @@
+# Une base PostgreSQL par microservice (database per service), chacune avec son propre
+# PersistentVolumeClaim (storageClassName "local-path", fournie par defaut par k3s) afin que
+# les donnees survivent a la recreation d'un Pod - contrairement au docker-compose actuel qui
+# ne monte aucun volume nomme (cf. README section 4).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: auth-db
+  namespace: banking
+spec:
+  serviceName: auth-db
+  replicas: 1
+  selector:
+    matchLabels: { app: auth-db }
+  template:
+    metadata:
+      labels: { app: auth-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports: [{ containerPort: 5432 }]
+          envFrom: [{ secretRef: { name: auth-db-secret } }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "auth", "-d", "auth"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "auth", "-d", "auth"] }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-db
+  namespace: banking
+spec:
+  clusterIP: None
+  selector: { app: auth-db }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: accounts-db
+  namespace: banking
+spec:
+  serviceName: accounts-db
+  replicas: 1
+  selector:
+    matchLabels: { app: accounts-db }
+  template:
+    metadata:
+      labels: { app: accounts-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports: [{ containerPort: 5432 }]
+          envFrom: [{ secretRef: { name: accounts-db-secret } }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "accounts", "-d", "accounts"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "accounts", "-d", "accounts"] }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: accounts-db
+  namespace: banking
+spec:
+  clusterIP: None
+  selector: { app: accounts-db }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: payments-db
+  namespace: banking
+spec:
+  serviceName: payments-db
+  replicas: 1
+  selector:
+    matchLabels: { app: payments-db }
+  template:
+    metadata:
+      labels: { app: payments-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports: [{ containerPort: 5432 }]
+          envFrom: [{ secretRef: { name: payments-db-secret } }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "payments", "-d", "payments"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "payments", "-d", "payments"] }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-db
+  namespace: banking
+spec:
+  clusterIP: None
+  selector: { app: payments-db }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cards-db
+  namespace: banking
+spec:
+  serviceName: cards-db
+  replicas: 1
+  selector:
+    matchLabels: { app: cards-db }
+  template:
+    metadata:
+      labels: { app: cards-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports: [{ containerPort: 5432 }]
+          envFrom: [{ secretRef: { name: cards-db-secret } }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "cards", "-d", "cards"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "cards", "-d", "cards"] }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cards-db
+  namespace: banking
+spec:
+  clusterIP: None
+  selector: { app: cards-db }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: loans-db
+  namespace: banking
+spec:
+  serviceName: loans-db
+  replicas: 1
+  selector:
+    matchLabels: { app: loans-db }
+  template:
+    metadata:
+      labels: { app: loans-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports: [{ containerPort: 5432 }]
+          envFrom: [{ secretRef: { name: loans-db-secret } }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "loans", "-d", "loans"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "loans", "-d", "loans"] }
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: local-path
+        resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loans-db
+  namespace: banking
+spec:
+  clusterIP: None
+  selector: { app: loans-db }
+  ports: [{ port: 5432, targetPort: 5432 }]
