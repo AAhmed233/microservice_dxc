@@ -33,7 +33,7 @@ spec:
     }
 
     environment {
-        SERVICE_NAME = 'auth-service'
+        SERVICE_NAME = 'dxc-auth-service'
         REGISTRY = '192.168.11.67:30092'
         IMAGE_TAG = "${REGISTRY}/${SERVICE_NAME}:${env.BUILD_NUMBER}"
         HELM_REPO = 'https://gitlab.com/salma-group7362430/helm-chart-dxc.git'
