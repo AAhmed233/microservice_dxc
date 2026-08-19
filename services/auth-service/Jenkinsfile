@@ -1,0 +1,132 @@
+pipeline {
+    agent {
+        kubernetes {
+            yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+  - name: kaniko
+    image: gcr.io/kaniko-project/executor:debug
+    command:
+    - sleep
+    args:
+    - 9999999
+    volumeMounts:
+    - name: docker-config
+      mountPath: /kaniko/.docker
+  - name: gitops
+    image: alpine/git
+    command:
+    - sleep
+    args:
+    - 9999999
+  volumes:
+  - name: docker-config
+    secret:
+      secretName: nexus-regcred
+      items:
+      - key: .dockerconfigjson
+        path: config.json
+'''
+        }
+    }
+
+    environment {
+        SERVICE_NAME = 'auth-service'
+        REGISTRY = '192.168.11.67:30092'
+        IMAGE_TAG = "${REGISTRY}/${SERVICE_NAME}:${env.BUILD_NUMBER}"
+        HELM_REPO = 'https://gitlab.com/salma-group7362430/helm-chart-dxc.git'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Check changed paths') {
+            steps {
+                container('gitops') {
+                    script {
+                        def changed = sh(
+                            script: "git diff --name-only HEAD~1 HEAD 2>/dev/null || echo ALL",
+                            returnStdout: true
+                        ).trim()
+                        echo "Fichiers changes:\n${changed}"
+                        def shouldBuild = (changed == 'ALL') || changed.contains('services/auth-service/')
+                        env.SKIP_BUILD = shouldBuild ? 'false' : 'true'
+                        echo "SKIP_BUILD = ${env.SKIP_BUILD}"
+                    }
+                }
+            }
+        }
+
+        stage('Build and Push with Kaniko') {
+            when {
+                environment name: 'SKIP_BUILD', value: 'false'
+            }
+            steps {
+                container('kaniko') {
+                    dir('services/auth-service') {
+                        sh """
+                        /kaniko/executor \
+                          --context `pwd` \
+                          --dockerfile `pwd`/Dockerfile \
+                          --destination ${IMAGE_TAG} \
+                          --insecure \
+                          --skip-tls-verify
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Update Helm values') {
+            when {
+                environment name: 'SKIP_BUILD', value: 'false'
+            }
+            steps {
+                container('gitops') {
+                    withCredentials([usernamePassword(
+                        credentialsId: 'gitlab-credentials',
+                        usernameVariable: 'GIT_USER',
+                        passwordVariable: 'GIT_PASS'
+                    )]) {
+                        sh """
+                        git config --global --add safe.directory '*'
+                        git config --global user.email "jenkins@local"
+                        git config --global user.name "Jenkins CI"
+
+                        rm -rf /tmp/helm-chart-dxc
+                        git clone https://\${GIT_USER}:\${GIT_PASS}@gitlab.com/salma-group7362430/helm-chart-dxc.git /tmp/helm-chart-dxc
+                        cd /tmp/helm-chart-dxc
+
+                        sed -i '/authService:/,/tag:/ s/tag: ".*"/tag: "${env.BUILD_NUMBER}"/' values.yaml
+                        cat values.yaml
+                        git add values.yaml
+                        git commit -m "Update auth-service image tag to ${env.BUILD_NUMBER}" || echo "Rien a commiter"
+
+                        for i in 1 2 3 4 5; do
+                          git pull --rebase https://\${GIT_USER}:\${GIT_PASS}@gitlab.com/salma-group7362430/helm-chart-dxc.git main && \
+                          git push https://\${GIT_USER}:\${GIT_PASS}@gitlab.com/salma-group7362430/helm-chart-dxc.git HEAD:main && break
+                          echo "Tentative \$i echouee, nouvel essai dans 3s..."
+                          sleep 3
+                        done
+                        """
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Build, push et mise a jour Helm reussis pour ${SERVICE_NAME} : ${IMAGE_TAG}"
+        }
+        failure {
+            echo "Echec du pipeline pour ${SERVICE_NAME}"
+        }
+    }
+}
