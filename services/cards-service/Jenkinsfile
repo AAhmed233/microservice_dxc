@@ -48,16 +48,22 @@ spec:
         stage('Check changed paths') {
             steps {
                 container('gitops') {
-                    script {
-                sh "git fetch --depth=2 origin main 2>/dev/null || true"
-                        def changed = sh(
-                            script: "git diff --name-only HEAD~1 HEAD 2>/dev/null || echo ALL",
-                            returnStdout: true
-                        ).trim()
-                        echo "Fichiers changes:\n${changed}"
-                        def shouldBuild = (changed == 'ALL') || changed.contains('services/cards-service/')
-                        env.SKIP_BUILD = shouldBuild ? 'false' : 'true'
-                        echo "SKIP_BUILD = ${env.SKIP_BUILD}"
+                    withCredentials([usernamePassword(
+                        credentialsId: 'gitlab-credentials',
+                        usernameVariable: 'GIT_USER',
+                        passwordVariable: 'GIT_PASS'
+                    )]) {
+                        script {
+                            sh "git fetch --depth=2 https://\${GIT_USER}:\${GIT_PASS}@gitlab.com/dxc-stage-group/microservice_dxc.git main"
+                            def changed = sh(
+                                script: "git diff --name-only HEAD~1 HEAD",
+                                returnStdout: true
+                            ).trim()
+                            echo "Fichiers changes:"
+                            echo changed
+                            env.SKIP_BUILD = (changed == "ALL" || changed.contains("services/cards-service/")) ? 'false' : 'true'
+                            echo "SKIP_BUILD = ${env.SKIP_BUILD}"
+                        }
                     }
                 }
             }
