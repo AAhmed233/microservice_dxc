@@ -178,6 +178,37 @@ services:
     networks:
       - backend-network
 
+  db-seed:
+    image: postgres:16
+    container_name: db-seed
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      accounts-db:
+        condition: service_healthy
+      payments-db:
+        condition: service_healthy
+      cards-db:
+        condition: service_healthy
+      loans-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      accounts-service:
+        condition: service_started
+      payments-service:
+        condition: service_started
+      cards-service:
+        condition: service_started
+      loans-service:
+        condition: service_started
+    volumes:
+      - ./scripts/seed-db.sh:/seed-db.sh:ro
+    entrypoint: ["sh", "/seed-db.sh"]
+    restart: "no"
+    networks:
+      - backend-network
+
   db-backup:
     image: postgres:16
     container_name: db-backup
@@ -196,14 +227,6 @@ services:
       - ./scripts/db-backup-loop.sh:/db-backup-loop.sh:ro
       - ./backups:/backups
     entrypoint: ["sh", "/db-backup-loop.sh"]
-    networks:
-      - backend-network
-
-  web-frontend:
-    build: ./services/web-frontend
-    container_name: web-frontend
-    ports:
-      - "8090:8090"
     networks:
       - backend-network
 

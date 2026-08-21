@@ -11,7 +11,6 @@ IMAGES=(
   "dxc-cards-service:latest"
   "dxc-loans-service:latest"
   "dxc-web-app:k8s"
-  "dxc-web-frontend:latest"
 )
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,0 +1,5 @@
+# Force les fins de ligne LF pour les scripts executes dans des conteneurs Linux,
+# quel que soit le reglage core.autocrlf de la machine qui checkout (Windows convertit
+# sinon en CRLF, ce qui casse les scripts shell : "set: Illegal option -" au demarrage).
+*.sh text eol=lf
+Dockerfile text eol=lf
