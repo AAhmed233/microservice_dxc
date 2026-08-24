@@ -20,7 +20,7 @@ public class LoanTools {
             @McpToolParam(description = "Token JWT de l'utilisateur au nom duquel l'action est executee", required = true) String bearerToken,
             @McpToolParam(description = "Identifiant du compte beneficiaire du pret", required = true) Long accountId,
             @McpToolParam(description = "Montant du pret", required = true) BigDecimal principal,
-            @McpToolParam(description = "Taux d'interet annuel (ex: 0.05 pour 5%)", required = true) BigDecimal annualInterestRate,
+            @McpToolParam(description = "Taux d'interet annuel en pourcentage (ex: 5 pour 5%, pas 0.05)", required = true) BigDecimal annualInterestRate,
             @McpToolParam(description = "Duree du pret en mois", required = true) Integer termMonths) {
         return gatewayClient.post("/loans", bearerToken,
                 new LoanRequestBody(accountId, principal, annualInterestRate, termMonths));

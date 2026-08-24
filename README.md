@@ -10,7 +10,7 @@ Projet de stage : refonte d'une application bancaire vers une architecture micro
 - **Authentification centralisée sans état** : `auth-service` signe des JWT en RS256 ; les autres services valident les tokens localement via JWKS.
 - **Communication asynchrone** `payments-service` → RabbitMQ → `accounts-service` (événement `payment.created`) pour découpler le virement du débit/crédit.
 - **Un point d'entrée public unique** : gateway HAProxy (`:8080`), routage par préfixe d'URL.
-- **Frontend React** (`web-app`, rôles utilisateur/conseiller, workflows de demandes) + **frontend de test** (`web-frontend`, HTML/JS vanilla).
+- **Frontend React** (`web-app`, rôles utilisateur/conseiller, workflows de demandes).
 - **Orchestration Docker Compose**, SonarQube + Trivy pour la qualité/sécurité.
 
 ### Portage sur cette machine
@@ -32,6 +32,10 @@ Trois problèmes de fiabilité remontés, corrigés et **testés en conditions r
 
 Nouveau microservice `mcp-server` exposant des actions bancaires à des agents IA via le protocole MCP, sans jamais toucher une base de données. Détail complet dans [resume_mcp.md](resume_mcp.md).
 
+### Jeu de données de test (30 utilisateurs)
+
+Service `db-seed` (déclaré dans `docker-compose.yml`, exécuté une fois au démarrage, idempotent) : peuple automatiquement les 5 bases avec **30 utilisateurs de test** (`testuser01`…`testuser30`, mot de passe `Test1234!`), chacun avec un compte, une carte et un prêt, plus 30 virements/bénéficiaires en anneau (chaque utilisateur paie le suivant) — pour disposer d'un jeu de données complet permettant de tester toutes les fonctionnalités sans saisie manuelle. Vérifié en réel : comptages 30/30/30/30/30/30, login `testuser15`/`Test1234!` → JWT valide, soldes cohérents après les virements.
+
 ## 2. Architecture
 
 ### Vue d'ensemble des microservices
@@ -45,15 +49,15 @@ Nouveau microservice `mcp-server` exposant des actions bancaires à des agents I
 | **loans-service** | 8085 | Simule/crée des prêts, calcule la mensualité par amortissement |
 | **mcp-server** | 8086 | Expose des actions bancaires aux agents IA via MCP — aucun accès DB, relaie le JWT réel vers les APIs existantes |
 | **web-app** | 8091 | Frontend applicatif React (rôles utilisateur/conseiller) |
-| **web-frontend** | 8090 | Console de test HTML/JS vanilla |
 | **db-backup** | — | Sauvegarde automatique périodique des 5 bases |
+| **db-seed** | — | Peuple les 5 bases avec 30 utilisateurs de test (une seule fois, idempotent) |
 
 ### Diagramme de communication
 
 ```mermaid
 flowchart TB
     Client(["Client Web / Mobile"])
-    FE["web-app / web-frontend"]
+    FE["web-app :8091"]
     GW["HAProxy Gateway :8080"]
     MCP["mcp-server :8086\n(agents IA)"]
 
@@ -135,12 +139,11 @@ Les bases (`*-db`) et `rabbitmq` doivent afficher `(healthy)`.
 | Quoi | URL | Attendu |
 |---|---|---|
 | Frontend applicatif | http://localhost:8091 | Page d'accueil / connexion |
-| Console de test | http://localhost:8090 | Page de connexion, identifiants pré-remplis |
 | API via le gateway | http://localhost:8080/auth/.well-known/jwks.json | JSON avec une clé RSA |
 | RabbitMQ (admin) | http://localhost:15672 | Login `guest` / `guest` |
 | Serveur MCP | http://localhost:8086/mcp | Voir [resume_mcp.md](resume_mcp.md) pour le tester |
 
-Identifiants démo : **`demo` / `demo1234`** (utilisateur), **`admin` / `admin1234`** (conseiller).
+Identifiants démo : **`demo` / `demo1234`** (utilisateur), **`admin` / `admin1234`** (conseiller), **`testuser01`…`testuser30` / `Test1234!`** (30 comptes de test préremplis par `db-seed`, chacun avec compte + carte + prêt + virements).
 
 ```
 curl -X POST http://localhost:8080/auth/login -H "Content-Type: application/json" -d "{\"username\":\"demo\",\"password\":\"demo1234\"}"
