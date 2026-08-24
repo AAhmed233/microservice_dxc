@@ -1,0 +1,505 @@
+{
+  "name": "BANKING-CHAT-02-PUBLIC-FAQ",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "d548e101-8e96-4bf4-95a1-fbcaca47bfc6",
+      "name": "Execute Sub-workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -688,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Liste noire ABSOLUE : ces champs ne doivent jamais atteindre le traducteur ni Gemini.\nconst FORBIDDEN_KEYS = ['_authToken','authorization','bearerToken','jwt','password','apiKey','api_key','token'];\nfunction isForbiddenKey(k){\n  if (FORBIDDEN_KEYS.indexOf(k) !== -1) return true;\n  return /token|secret|password|api[-_]?key|authorization|bearer|jwt/i.test(k);\n}\nfunction stripForbidden(o, d){\n  if (d > 6 || o === null || typeof o !== 'object') return o;\n  if (Array.isArray(o)) return o.map(v => stripForbidden(v, d + 1));\n  const r = {};\n  for (const k of Object.keys(o)) { if (!isForbiddenKey(k)) r[k] = stripForbidden(o[k], d + 1); }\n  return r;\n}\n// Un texte qui ressemble a un JWT n'est jamais transmis a Gemini.\nfunction looksLikeSecret(t){\n  const s = String(t == null ? '' : t);\n  return /eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}/.test(s) || /Bearer\\s+[A-Za-z0-9._-]{20,}/i.test(s);\n}\n\n// Detection de langue DETERMINISTE (aucun appel IA) -- sert a eviter tout appel inutile.\nfunction detectLanguage(t){\n  const s = String(t == null ? '' : t);\n  if (!s.trim()) return 'fr';\n  if (/[؀-ۿ]/.test(s)) {\n    const DARIJA_AR = ['شنو','شني','واش','بغيت','باغي','خاصني','خصني','ديال','ديالي','دابا','بزاف',\n      'مزيان','فين','كيفاش','علاش','شحال','عندي','نفتح','لي خاصني','الوراق'];\n    return DARIJA_AR.some(w => s.indexOf(w) !== -1) ? 'ary' : 'ar';\n  }\n  const n = s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');\n  const word = (w) => new RegExp('(^|[^a-z0-9])' + w + '([^a-z0-9]|$)').test(n);\n  const DARIJA_LAT = ['chnou','chno','chnu','wach','bghit','bghyt','khasni','khassni','dyal',\n    'bzaf','mzyan','kifach','3lach','chhal','labas','smiti','ndir','nfta7'];\n  if (DARIJA_LAT.some(word)) return 'ary';\n  const SETS = {\n    fr:['le','la','les','des','une','un','du','je','mon','ma','mes','comment','quels','quelles',\n        'quelle','quel','pour','est','vous','ouvrir','compte','documents','faut','carte','perdu',\n        'oublie','bloque','virement','frais','ouverture','securite','contacter','sont','avec'],\n    en:['the','what','how','are','is','required','open','account','my','documents','need','needed',\n        'card','lost','password','forgot','fees','transfer','balance','blocked','contact','support','with'],\n    es:['que','como','cual','cuales','los','las','una','necesito','abrir','cuenta','documentos',\n        'tarjeta','perdida','contrasena','saldo','transferencia','para','bloqueada','seguridad','con']\n  };\n  let best = 'und', bestScore = 0;\n  for (const [lang, words] of Object.entries(SETS)) {\n    let sc = 0;\n    for (const w of words) if (word(w)) sc++;\n    if (sc > bestScore) { bestScore = sc; best = lang; }\n  }\n  // Un seul mot commun ne suffit pas a trancher : on laisse Gemini decider ('und').\n  return bestScore >= 2 ? best : 'und';\n}\n\n// AGENT 2 -- entree nettoyee. Aucun JWT, aucune donnee bancaire personnelle ne circule ici.\nconst safe = stripForbidden($input.first().json || {}, 0);\nconst sessionId = typeof safe.sessionId === 'string' ? safe.sessionId.slice(0,128) : null;\nconst correlationId = typeof safe.correlationId === 'string' ? safe.correlationId.slice(0,128) : null;\nconst question = typeof safe.message === 'string' ? safe.message.trim().slice(0,1000) : '';\n\n// Demande de donnee PERSONNELLE, detectee dans plusieurs langues : l'agent 2 n'y repond jamais.\nconst PRIVATE = ['mon solde','mes soldes','mes transactions','mon historique','mon releve',\n  'mes releves','mon iban','mon salaire','mes depenses','mon plafond','mes plafonds',\n  'mes virements','mes beneficiaires','mon pret','mes prets','combien ai je','combien j ai',\n  'my balance','my transactions','my statement','my iban','my salary','my spending',\n  'my card limit','my transfers','my beneficiaries','my loan','how much do i have',\n  'mi saldo','mis transacciones','mi extracto','mi iban','mi salario','mis gastos',\n  'chhal 3andi','chhal andi','rasidi'];\nconst PRIVATE_AR = ['رصيدي','معاملاتي','كشف حسابي','راتبي','مصاريفي','حساباتي'];\nconst nq = question.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');\nconst isPrivate = PRIVATE.some(k => nq.indexOf(k) !== -1) || PRIVATE_AR.some(k => question.indexOf(k) !== -1);\n\nconst originalLanguage = detectLanguage(question);\nconst isFrench = originalLanguage === 'fr';\n\nreturn [{json:{\n  sessionId, correlationId, question, originalLanguage, isFrench, isPrivate,\n  // Charge utile prete pour le traducteur : UNIQUEMENT ces champs partent vers le workflow 06.\n  operation:'TO_FRENCH', text:question\n}}];\n"
+      },
+      "id": "cbaf9954-1d86-40ca-89c7-78a1a6ff633d",
+      "name": "Prepare And Detect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        160
+      ],
+      "notes": "Detection de langue DETERMINISTE, sans appel IA. Si la question est deja en francais, aucun appel a AI Studio n'est declenche."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.isPrivate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "f3de12ab-3961-488c-8546-7c26076984ba",
+      "name": "IF Private Question",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -240,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nconst j = $('Prepare And Detect').first().json;\nreturn [{json: reply({\n  message:\"Cette information est personnelle. Veuillez vous connecter à votre espace sécurisé pour la consulter.\",\n  sessionId:j.sessionId, correlationId:j.correlationId, intent:'FAQ',\n  status:'AUTH_REQUIRED', requiresAuthentication:true,\n  action:{type:'GO_TO_LOGIN', label:'Se connecter'}, errorCode:'AUTH_REQUIRED'})}];\n"
+      },
+      "id": "0c7d05e4-4438-4358-bbff-c88e34b2c66a",
+      "name": "Private Data Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.isFrench }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "4dc9b5e6-092f-4f07-b0cc-db1e5a9db985",
+      "name": "IF Is French",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "bb78FQngReLaiHIy",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/bb78FQngReLaiHIy",
+          "cachedResultName": "BANKING-CHAT-06-TRANSLATOR"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "41088c03-445b-4e85-bdcb-f90fe10f07db",
+      "name": "Translate Question To French",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        432
+      ],
+      "notes": "Selectionner BANKING-CHAT-06-TRANSLATOR apres import."
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// Resultat de la traduction de la question. En cas d'echec : erreur controlee, rien d'invente.\nconst st = $('Prepare And Detect').first().json;\nconst tr = $input.first().json || {};\nif (tr.translationFailed || !tr.translatedText) {\n  return [{json: Object.assign(reply({\n    message:\"Je ne peux pas traiter votre question pour le moment. Merci de réessayer dans un instant, ou de la poser en français.\",\n    sessionId:st.sessionId, correlationId:st.correlationId, intent:'FAQ',\n    status:'FAILED', errorCode:'TRANSLATION_UNAVAILABLE'}), {_halt:true})}];\n}\nreturn [{json:{\n  sessionId:st.sessionId, correlationId:st.correlationId,\n  faqQuestion: tr.translatedText,\n  // Gemini peut avoir detecte \"fr\" la ou l'heuristique hesitait : on evite alors la retraduction.\n  originalLanguage: tr.originalLanguage || st.originalLanguage || null,\n  _halt:false }}];\n"
+      },
+      "id": "114e7195-0d7d-4b8d-b45a-ce7d283ab636",
+      "name": "Read Question Translation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ !$json._halt }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "5fab7dbf-ee87-484e-a822-78fe1d680b55",
+      "name": "IF Question Translated",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// FAQ PUBLIQUE CONTROLEE -- une seule langue canonique : le francais.\n// Aucun tarif, taux, plafond, delai garanti, numero de telephone ni condition contractuelle\n// n'est affirme ici : rien de tout cela n'est confirme par le projet.\nconst j = $input.first().json || {};\nconst question = j.faqQuestion !== undefined ? j.faqQuestion : (j.question || '');\nconst sessionId = j.sessionId || null, correlationId = j.correlationId || null;\nfunction norm(s){return String(s==null?'':s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');}\nconst n = norm(question);\nconst has = (w) => n.indexOf(norm(w)) !== -1;\n\n// ORDRE IMPORTANT : les regles les plus specifiques d'abord. \"Quels documents pour ouvrir un\n// compte ?\" doit donner la reponse \"documents\", pas la reponse generique \"ouverture\".\nconst FAQ = [\n {t:'documents', any:['documents','justificatif','papiers','pieces'],\n  a:\"En général, une pièce d'identité valide et un justificatif de domicile récent sont demandés. La liste exacte et définitive vous sera précisée pendant la procédure d'ouverture de compte.\"},\n {t:'ouverture', all:[['ouvrir','ouverture','creer'],['compte']],\n  a:\"Pour ouvrir un compte, indiquez vos informations, fournissez les documents demandés, puis validez votre demande. Vous pouvez commencer l'ouverture dès maintenant depuis l'application.\",\n  action:{type:'OPEN_ACCOUNT', label:\"Commencer l'ouverture\"}},\n {t:'connexion', any:['me connecter','connexion','se connecter','identifiant','login','deja un compte'],\n  a:\"Si vous avez déjà un compte, connectez-vous avec votre identifiant depuis la page de connexion pour accéder à votre espace.\",\n  action:{type:'GO_TO_LOGIN', label:'Se connecter'}},\n {t:'motdepasse', any:['mot de passe','oublie mon mot','reinitialiser le mot'],\n  a:\"Sur la page de connexion, utilisez le lien de réinitialisation du mot de passe, ou contactez votre conseiller. Une fois connecté(e), vous pourrez le modifier depuis Paramètres.\"},\n {t:'bloque', any:['compte bloque','compte est bloque','acces bloque','compte suspendu'],\n  a:\"Un compte peut être temporairement bloqué après plusieurs tentatives de connexion échouées ou pour des raisons de sécurité. Contactez votre conseiller pour le débloquer.\"},\n {t:'sms', any:['code sms','sms','code de verification','ne recois pas le code'],\n  a:\"Si vous ne recevez pas votre code, vérifiez la couverture réseau et que le numéro enregistré est à jour. Si le problème persiste, votre conseiller peut mettre à jour vos coordonnées.\"},\n {t:'carteperdue', any:['perdu ma carte','carte perdue','carte volee','vol de ma carte','carte voler'],\n  a:\"En cas de perte ou de vol, faites opposition en priorité. Connectez-vous à votre espace pour bloquer la carte concernée, ou contactez votre conseiller si vous n'avez pas accès à votre compte.\",\n  action:{type:'GO_TO_LOGIN', label:'Se connecter'}},\n {t:'opposition', any:['opposition','bloquer ma carte','faire opposition'],\n  a:\"L'opposition se fait depuis votre espace personnel, en bloquant la carte concernée. Si vous ne pouvez pas y accéder, contactez votre conseiller.\",\n  action:{type:'GO_TO_LOGIN', label:'Se connecter'}},\n {t:'fraude', any:['fraude','phishing','hameconnage','arnaque','mail suspect','sms suspect','escroquerie'],\n  a:\"La banque ne vous demandera jamais votre mot de passe ni un code de vérification par e-mail, SMS ou téléphone. Ne communiquez jamais ces éléments, ne cliquez pas sur les liens suspects, et signalez immédiatement toute tentative à votre conseiller. En cas de doute, bloquez votre carte depuis votre espace.\"},\n {t:'typescomptes', any:['types de comptes','quels comptes','sortes de comptes','compte epargne'],\n  a:\"Plusieurs types de comptes existent (compte courant, compte épargne...). Le détail complet des offres vous sera présenté pendant la procédure d'ouverture de compte.\"},\n {t:'cartes', any:['carte bancaire','obtenir une carte','demander une carte','types de cartes'],\n  a:\"Une carte peut être demandée une fois votre compte ouvert, depuis votre espace personnel. Ses caractéristiques exactes (type, plafonds) vous seront précisées à ce moment-là.\"},\n {t:'frais', any:['frais','tarif','tarification','cout','gratuit','combien coute','prix'],\n  a:\"Les conditions tarifaires exactes ne figurent pas dans cette base publique : elles vous seront communiquées pendant la procédure d'ouverture de compte, ou par votre conseiller.\"},\n {t:'delais', any:['combien de temps','delai','duree','temps prend','quand sera'],\n  a:\"Le délai dépend de la vérification de votre dossier. Aucun délai garanti ne peut être annoncé ici : il vous sera précisé pendant la procédure d'ouverture de compte.\"},\n {t:'donnees', any:['securite des donnees','securisez','protection des donnees','mes donnees sont','confidentialite'],\n  a:\"Vos données sont protégées par des mécanismes d'authentification et de chiffrement, et vos demandes passent par des services sécurisés. Le détail complet de la politique de sécurité vous sera communiqué séparément.\"},\n {t:'virement', any:['comment faire un virement','fonctionnement du virement','comment marche un virement','effectuer un virement','envoyer de l argent'],\n  a:\"Un virement se prépare depuis votre espace connecté : vous choisissez le compte à débiter, un bénéficiaire déjà enregistré et le montant. Un récapitulatif vous est présenté, et le virement n'est exécuté qu'après votre confirmation explicite.\",\n  action:{type:'GO_TO_LOGIN', label:'Se connecter'}},\n {t:'contact', any:['contacter','support','service client','conseiller','assistance','joindre'],\n  a:\"Passez par les canaux officiels indiqués dans votre espace personnel ou sur le site officiel de la banque. Aucun numéro de téléphone n'est communiqué dans cette base publique, pour éviter tout risque d'usurpation.\"}\n];\n\nlet hit = null;\nfor (const e of FAQ) {\n  const ok = e.all ? e.all.every(grp => grp.some(has)) : e.any.some(has);\n  if (ok) { hit = e; break; }\n}\n\nif (hit) {\n  return [{json: Object.assign(reply({\n    message:hit.a, sessionId, correlationId, intent:'FAQ',\n    action:hit.action || null,\n    sources:[{type:'FAQ', ref:'BANKING-CHAT-02-PUBLIC-FAQ', topic:hit.t}]}),\n    {_originalLanguage: j.originalLanguage || 'fr'})}];\n}\n// Aucune correspondance fiable : on n'invente RIEN.\nreturn [{json: Object.assign(reply({\n  message:\"Cette information ne figure pas dans ma base de réponses publiques validées. Je préfère ne rien affirmer : votre conseiller pourra vous répondre précisément, ou vous pouvez reformuler votre question.\",\n  sessionId, correlationId, intent:'FAQ', status:'NO_ANSWER', errorCode:'FAQ_NO_MATCH'}),\n  {_originalLanguage: j.originalLanguage || 'fr'})}];\n"
+      },
+      "id": "0907e31f-2936-4ef5-9e90-f209ab7c2868",
+      "name": "Controlled FAQ Lookup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._originalLanguage && $json._originalLanguage !== 'fr' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "2cc4a502-4810-4a0d-872c-d8698a8e0010",
+      "name": "IF Needs Back Translation",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Prepare l'appel de retraduction : SEUL le champ `message` est envoye au traducteur.\nconst faq = $input.first().json;\nreturn [{json:{\n  operation:'FROM_FRENCH',\n  text: faq.message,\n  targetLanguage: faq._originalLanguage,\n  sessionId: faq.sessionId,\n  correlationId: faq.correlationId\n}}];\n"
+      },
+      "id": "b58ed872-7da0-4db0-a142-ef8b63cb1fa9",
+      "name": "Build Answer Translation Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "bb78FQngReLaiHIy",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/bb78FQngReLaiHIy",
+          "cachedResultName": "BANKING-CHAT-06-TRANSLATOR"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "d8fcda34-758b-461a-8a06-ef892d174c1d",
+      "name": "Translate Answer To Original Language",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        400
+      ],
+      "notes": "Selectionner BANKING-CHAT-06-TRANSLATOR apres import (meme sous-workflow)."
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Reconstruit la reponse en conservant EXACTEMENT les metadonnees produites par la FAQ.\n// Seul `message` change. sessionId, correlationId, intent, status, requiresAuthentication,\n// action, data, sources et errorCode sont repris tels quels.\nconst faq = $('Controlled FAQ Lookup').first().json;\nconst tr = $input.first().json || {};\nconst out = {\n  message: faq.message,\n  sessionId: faq.sessionId,\n  correlationId: faq.correlationId,\n  intent: faq.intent,\n  status: faq.status,\n  requiresAuthentication: faq.requiresAuthentication,\n  action: faq.action,\n  data: faq.data,\n  sources: faq.sources,\n  errorCode: faq.errorCode\n};\nif (tr.translationFailed || !tr.translatedText) {\n  // Echec de la retraduction : on renvoie prudemment la reponse francaise controlee,\n  // avec un indicateur NON sensible. Les metadonnees restent intactes.\n  out.data = Object.assign({}, out.data || {}, {translationFailed:true, answerLanguage:'fr'});\n} else {\n  out.message = tr.translatedText;\n  out.data = Object.assign({}, out.data || {}, {answerLanguage: tr.targetLanguage || faq._originalLanguage});\n}\nreturn [{json: out}];\n"
+      },
+      "id": "c47b53b2-e5e3-4356-8c59-a6f512250f7f",
+      "name": "Rebuild Translated Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        400
+      ],
+      "notes": "Seul `message` est remplace. Toutes les autres metadonnees sont reprises telles quelles."
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// Sortie unique de l'agent 2 : garantit le contrat et retire tout champ interne.\nconst j = $input.first().json || {};\nconst out = reply(j);\n// Aucun champ technique interne (_originalLanguage, _halt...) ne sort d'ici.\nreturn [{json: out}];\n"
+      },
+      "id": "f7955726-ae2e-44ff-83c8-8bc3faa6dcad",
+      "name": "Return FAQ Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        160
+      ]
+    }
+  ],
+  "pinData": {
+    "Execute Sub-workflow Trigger": [
+      {
+        "json": {
+          "message": "ما هي الوثائق المطلوبة لفتح حساب بنكي؟",
+          "sessionId": "test-faq-arabic",
+          "correlationId": "corr-faq-arabic",
+          "intent": "FAQ"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Execute Sub-workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare And Detect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare And Detect": {
+      "main": [
+        [
+          {
+            "node": "IF Private Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Private Question": {
+      "main": [
+        [
+          {
+            "node": "Private Data Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF Is French",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Private Data Response": {
+      "main": [
+        [
+          {
+            "node": "Return FAQ Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Is French": {
+      "main": [
+        [
+          {
+            "node": "Controlled FAQ Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Translate Question To French",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Translate Question To French": {
+      "main": [
+        [
+          {
+            "node": "Read Question Translation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Question Translation": {
+      "main": [
+        [
+          {
+            "node": "IF Question Translated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Question Translated": {
+      "main": [
+        [
+          {
+            "node": "Controlled FAQ Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return FAQ Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Controlled FAQ Lookup": {
+      "main": [
+        [
+          {
+            "node": "IF Needs Back Translation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Needs Back Translation": {
+      "main": [
+        [
+          {
+            "node": "Build Answer Translation Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return FAQ Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Answer Translation Request": {
+      "main": [
+        [
+          {
+            "node": "Translate Answer To Original Language",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Translate Answer To Original Language": {
+      "main": [
+        [
+          {
+            "node": "Rebuild Translated Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rebuild Translated Response": {
+      "main": [
+        [
+          {
+            "node": "Return FAQ Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "e4c57e5d-d4f2-446a-8b3a-7bf069c5964b",
+  "meta": {
+    "instanceId": "e0502e3352065d674fec19f4ce4fdce3d968ea8eee99deb9364ddc65ba26aa10"
+  },
+  "nodeGroups": [],
+  "id": "tamDhMDUtwywWg8D",
+  "tags": []
+}

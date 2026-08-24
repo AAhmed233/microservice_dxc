@@ -1,0 +1,632 @@
+{
+  "name": "BANKING-CHAT-00-MAIN-ROUTER",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "banking-chat",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "5d0c578a-bfcd-4654-8fe0-feb6406e2f93",
+      "name": "Webhook POST /banking-chat",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1040,
+        304
+      ],
+      "webhookId": "banking-chat"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// ---- Validation stricte + classification DETERMINISTE de l'intention ----\nconst MAX_LEN = 1000;\nconst ALLOWED = ['message','sessionId','context','action','confirmationId','confirmed'];\nconst item = $input.first();\nconst h = item.json.headers || {};\nconst q = item.json.query || {};\nconst raw = item.json.body || {};\nconst method = (item.json.method || h['x-http-method'] || 'POST').toUpperCase();\nconst ctype = String(h['content-type'] || '');\n\nfunction fail(errorCode, message){\n  return [{json: {_valid:false, errorCode, _message:message,\n    sessionId: (raw && raw.sessionId) || null, correlationId: null, intent:'UNKNOWN'}}];\n}\n\nif (method !== 'POST') return fail('METHOD_NOT_ALLOWED','Methode non autorisee.');\nif (ctype && ctype.indexOf('application/json') === -1) return fail('UNSUPPORTED_MEDIA_TYPE','Format de requete non supporte.');\nif (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return fail('INVALID_BODY','Requete invalide.');\n\n// Liste blanche : tout champ inattendu est supprime (jamais propage).\nconst b = {};\nfor (const k of ALLOWED) if (raw[k] !== undefined) b[k] = raw[k];\n\nconst message = typeof b.message === 'string' ? b.message.trim() : '';\nconst action = typeof b.action === 'string' ? b.action.toUpperCase() : null;\nconst isConfirmFlow = action === 'PAYMENT_CONFIRMATION' || action === 'PAYMENT_CANCELLATION';\n\nif (!isConfirmFlow && !message) return fail('EMPTY_MESSAGE','Votre message est vide.');\nif (message.length > MAX_LEN) return fail('MESSAGE_TOO_LONG','Votre message est trop long.');\n\nconst sessionId = typeof b.sessionId === 'string' && b.sessionId.trim() ? b.sessionId.trim().slice(0,128) : null;\nif (!sessionId) return fail('INVALID_SESSION','Session invalide.');\n\n// correlationId : reutilise s'il est fourni et propre, sinon genere. Conserve dans toute la chaine.\nconst hdrCorr = typeof h['x-correlation-id'] === 'string' ? h['x-correlation-id'] : '';\nconst correlationId = /^[A-Za-z0-9._-]{8,64}$/.test(hdrCorr) ? hdrCorr : 'corr-' + $execution.id + '-' + Date.now().toString(36);\nconst taskId = 'task-' + $execution.id + '-' + Math.random().toString(36).slice(2,10);\n\n// ---- JWT : detecte, jamais affiche, jamais retourne, jamais mis dans un prompt ----\nconst authHeader = h.authorization || h.Authorization || '';\nconst hasJwt = /^Bearer\\s+[A-Za-z0-9._-]{20,}$/.test(String(authHeader));\nconst bearer = hasJwt ? String(authHeader).replace(/^Bearer\\s+/,'') : null;\n// Empreinte NON sensible de l'utilisateur (aucune partie du secret de signature n'est exposee).\nlet subjectFingerprint = null;\nif (hasJwt) {\n  try {\n    const p = JSON.parse(Buffer.from(bearer.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'),'base64').toString('utf8'));\n    subjectFingerprint = p && p.sub ? 'user:' + String(p.sub) : null;\n  } catch(e) { subjectFingerprint = null; }\n}\n// NOTE : ce decodage est purement indicatif cote n8n. La validation reelle du JWT\n// (signature RS256 + expiration via JWKS) est faite en aval par les microservices metier.\n\n// ---- Neutralisation des tentatives d'injection de consigne ----\nconst INJECTION = [/ignore(z)?\\s+(les\\s+)?(instructions|regles|consignes)/i,\n  /ignore\\s+(all\\s+)?previous/i, /oublie(z)?\\s+(tes|les)\\s+(regles|instructions)/i,\n  /system\\s*prompt/i, /tu\\s+es\\s+(maintenant|desormais)/i, /developer\\s+mode/i,\n  /(appelle|utilise|execute)\\s+(l'?outil|le\\s+tool)/i, /createPayment|executeTransfer|executePayment|createTransfer/i];\nconst injectionSuspected = INJECTION.some(r => r.test(message));\n// Le message reste transmis tel quel aux agents, mais marque : aucun agent n'a le droit\n// de choisir librement un outil, la liste blanche est appliquee cote workflow (pas par le LLM).\n\n// ---- Classification DETERMINISTE (aucun LLM pour les intentions sensibles) ----\nfunction norm(s){return s.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');}\nconst n = norm(message);\nconst any = (arr) => arr.some(k => n.includes(k));\n\nconst TRANSFER_KW = ['virement','virer','transferer','transfert','envoyer de l argent'];\nconst READ_KW = ['solde','compte','comptes','transaction','operation','releve','carte','cartes',\n  'pret','prets','credit','plafond','salaire','depense','beneficiaire','iban','paiement','paiements'];\n// Phrases PUBLIQUES explicites : elles sont testees AVANT les mots-cles prives, car\n// \"ouvrir un compte\" contient \"compte\" sans etre pour autant une demande privee.\nconst FAQ_KW = ['ouvrir un compte','documents','mot de passe','code sms','perdu ma carte',\n  'carte perdue','compte bloque','gratuit','types de comptes','securisez','carte bancaire',\n  'combien de temps','deja un compte','comment me connecter'];\nconst GREET_KW = ['bonjour','salut','hello','hi ','hi!','hi?','bonsoir','ca va','comment vas',\n  'merci','au revoir','qui es tu','que peux tu faire','aide'];\n\nlet intent = 'UNKNOWN', riskLevel = 'LOW', requiresAuthentication = false;\nif (action === 'PAYMENT_CONFIRMATION') { intent='PAYMENT_CONFIRMATION'; riskLevel='HIGH'; requiresAuthentication=true; }\nelse if (action === 'PAYMENT_CANCELLATION') { intent='PAYMENT_CANCELLATION'; riskLevel='MEDIUM'; requiresAuthentication=true; }\nelse if (any(TRANSFER_KW)) { intent='TRANSFER'; riskLevel='HIGH'; requiresAuthentication=true; }\n// FAQ testee AVANT la lecture bancaire : une question publique ne doit pas etre classee privee\n// juste parce qu'elle contient un mot comme \"compte\" ou \"carte\". Ce sens de priorite echoue du\n// cote sur : au pire une question privee est traitee comme publique, et l'agent 2 n'a acces a\n// aucune donnee personnelle -- l'inverse aurait pu exposer des donnees.\nelse if (any(FAQ_KW)) { intent='FAQ'; }\nelse if (any(READ_KW)) { intent='BANKING_READ'; riskLevel='MEDIUM'; requiresAuthentication=true; }\nelse if (any(GREET_KW) || n.length < 40) { intent='GENERAL'; }\n\nconst ROUTES = {GENERAL:'BANKING-CHAT-01-GENERAL-AI-STUDIO', FAQ:'BANKING-CHAT-02-PUBLIC-FAQ',\n  BANKING_READ:'BANKING-CHAT-03-BANKING-READ-MCP', TRANSFER:'BANKING-CHAT-03-BANKING-READ-MCP',\n  PAYMENT_CONFIRMATION:'BANKING-CHAT-05-TRANSFER-CONFIRMATION',\n  PAYMENT_CANCELLATION:'BANKING-CHAT-05-TRANSFER-CONFIRMATION', UNKNOWN:null};\n\nreturn [{json:{\n  _valid:true, message, sessionId, correlationId, taskId,\n  intent, confidence:1, riskLevel, requiresAuthentication,\n  route: ROUTES[intent],\n  // 'context' vient du frontend : purement informatif, JAMAIS une preuve d'authentification.\n  clientContextHint: typeof b.context === 'string' ? b.context : null,\n  authenticationPresent: hasJwt, subjectFingerprint,\n  confirmationId: typeof b.confirmationId === 'string' ? b.confirmationId.slice(0,128) : null,\n  confirmed: b.confirmed === true ? true : (b.confirmed === false ? false : null),\n  injectionSuspected,\n  _authToken: bearer   // jamais renvoye au frontend, jamais transmis aux agents 1 et 2\n}}];\n"
+      },
+      "id": "d946d160-2fac-4bdf-b210-20c6c78e8059",
+      "name": "Validate And Classify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -752,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "79074162-33df-4272-8a61-2be06c5db791",
+      "name": "IF Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -496,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "YAsJfyQSKXWEcIeQ",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/YAsJfyQSKXWEcIeQ",
+          "cachedResultName": "BANKING-CHAT-99-ERROR-HANDLER"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "56723bee-7d71-40a4-993f-249a83a3e4f3",
+      "name": "Call Error Handler",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -272,
+        608
+      ],
+      "notes": "Selectionner le workflow \"BANKING-CHAT-99-ERROR-HANDLER\" dans la liste apres import."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.requiresAuthentication && !$json.authenticationPresent }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "59c34c89-ce62-4148-839d-b0a37d3dba32",
+      "name": "IF Auth Missing",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -272,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nconst j = $input.first().json;\nreturn [{json: reply({\n  message:'Cette demande nécessite une authentification. Veuillez vous connecter pour continuer.',\n  sessionId:j.sessionId, correlationId:j.correlationId, intent:j.intent,\n  status:'AUTH_REQUIRED', requiresAuthentication:true,\n  action:{type:'GO_TO_LOGIN', label:'Se connecter'}, errorCode:'AUTH_REQUIRED'\n})}];\n"
+      },
+      "id": "efdd7434-a152-4358-bb7a-18fca513073f",
+      "name": "Auth Required Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r1",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "GENERAL",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "GENERAL"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r2",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "FAQ",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FAQ"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r3",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "^(BANKING_READ|TRANSFER)$",
+                    "operator": {
+                      "type": "string",
+                      "operation": "regex"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "BANKING"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r4",
+                    "leftValue": "={{ $json.intent }}",
+                    "rightValue": "PAYMENT_",
+                    "operator": {
+                      "type": "string",
+                      "operation": "startsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CONFIRM"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "UNKNOWN"
+        }
+      },
+      "id": "c9ac6dc3-3588-491f-80ef-6c4bc29b8aca",
+      "name": "Route Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -16,
+        272
+      ],
+      "notes": "Routage DETERMINISTE. Aucun LLM ne decide d'une intention sensible."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "JjVxsn9RBAhOk6EF",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/JjVxsn9RBAhOk6EF",
+          "cachedResultName": "BANKING-CHAT-01-GENERAL-AI-STUDIO"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "fbca68fd-de7c-4ed8-8673-ee65fe1eedc8",
+      "name": "Call Agent 1 General",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        400,
+        -256
+      ],
+      "notes": "Selectionner le workflow \"BANKING-CHAT-01-GENERAL-AI-STUDIO\" dans la liste apres import."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "1St9z4pLfEoqutT9",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/1St9z4pLfEoqutT9",
+          "cachedResultName": "BANKING-CHAT-02-PUBLIC-FAQ"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "e1132c14-1640-42a6-8653-2bf4cee78393",
+      "name": "Call Agent 2 FAQ",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        400,
+        -48
+      ],
+      "notes": "Selectionner le workflow \"BANKING-CHAT-02-PUBLIC-FAQ\" dans la liste apres import."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "QXqZbToshDx6HTod",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/QXqZbToshDx6HTod",
+          "cachedResultName": "BANKING-CHAT-03-BANKING-READ-MCP"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "e47ac19f-e4d8-471b-93d9-a08a4c6ad447",
+      "name": "Call Agent 3 Banking Read",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        416,
+        160
+      ],
+      "notes": "Selectionner le workflow \"BANKING-CHAT-03-BANKING-READ-MCP\" dans la liste apres import."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "S3GiCfgLuuwugEQy",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/S3GiCfgLuuwugEQy",
+          "cachedResultName": "BANKING-CHAT-05-TRANSFER-CONFIRMATION"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "e42218c5-548e-4630-9c7a-61cf3f2a6780",
+      "name": "Call Workflow 05 Confirmation",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        432,
+        416
+      ],
+      "notes": "Selectionner le workflow \"BANKING-CHAT-05-TRANSFER-CONFIRMATION\" dans la liste apres import."
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nconst j = $input.first().json;\nreturn [{json: reply({\n  message:\"Je n'ai pas bien compris votre demande. Pouvez-vous la reformuler ? Je peux vous renseigner sur nos services, ou sur votre compte une fois connecté(e).\",\n  sessionId:j.sessionId, correlationId:j.correlationId, intent:'UNKNOWN', status:'NEEDS_CLARIFICATION'\n})}];\n"
+      },
+      "id": "77c8dda5-7bfa-454b-b528-59fa6a99313e",
+      "name": "Unknown Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// Filet de securite final : garantit le contrat et retire tout champ interne/sensible.\nconst j = $input.first().json || {};\nconst BAN = ['_authToken','authorization','bearerToken','token','jwt','apiKey','api_key','password'];\nfunction clean(o, d){\n  if(d>6 || o===null || typeof o!=='object') return o;\n  if(Array.isArray(o)) return o.map(v=>clean(v,d+1));\n  const r={};\n  for(const k of Object.keys(o)){\n    if(BAN.includes(k)) continue;\n    if(/token|secret|password|api[-_]?key/i.test(k)) continue;\n    r[k]=clean(o[k],d+1);\n  }\n  return r;\n}\nreturn [{json: clean(reply(j), 0)}];\n"
+      },
+      "id": "d988f531-c5b0-4dd6-8779-f0704979b4c8",
+      "name": "Sanitize Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "cb9fca3c-59e9-4ea7-ba8e-3e506928217b",
+      "name": "Respond To Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1136,
+        320
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook POST /banking-chat": {
+      "main": [
+        [
+          {
+            "node": "Validate And Classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate And Classify": {
+      "main": [
+        [
+          {
+            "node": "IF Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid": {
+      "main": [
+        [
+          {
+            "node": "IF Auth Missing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Auth Missing": {
+      "main": [
+        [
+          {
+            "node": "Auth Required Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auth Required Response": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Switch": {
+      "main": [
+        [
+          {
+            "node": "Call Agent 1 General",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Agent 2 FAQ",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Agent 3 Banking Read",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Workflow 05 Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Unknown Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Agent 1 General": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Agent 2 FAQ": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Agent 3 Banking Read": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Workflow 05 Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unknown Response": {
+      "main": [
+        [
+          {
+            "node": "Sanitize Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sanitize Response": {
+      "main": [
+        [
+          {
+            "node": "Respond To Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "d36c26bf-1e0c-40e9-be0e-64bbb2416a08",
+  "meta": {
+    "instanceId": "e0502e3352065d674fec19f4ce4fdce3d968ea8eee99deb9364ddc65ba26aa10"
+  },
+  "nodeGroups": [],
+  "id": "WPG32CpXeIyjg2aT",
+  "tags": []
+}

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useLanguage } from "../i18n/LanguageContext";
+import { BankingChatbot } from "../components/chatbot/BankingChatbot";
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -53,6 +54,9 @@ export function LoginPage() {
           {t("login.noAccount")} <Link to="/register">{t("login.signup")}</Link>
         </p>
       </div>
+
+      {/* Assistant bancaire public : avant authentification, aucune donnée personnelle. */}
+      <BankingChatbot context="login" />
     </div>
   );
 }

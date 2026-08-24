@@ -1,0 +1,522 @@
+{
+  "name": "BANKING-CHAT-03-BANKING-READ-MCP",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "6052bed8-6256-437e-b512-2bc5e290f681",
+      "name": "Execute Sub-workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1344,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// AGENT 3 -- consultation bancaire, LECTURE SEULE. Exige une authentification reelle.\nconst j = $input.first().json || {};\nif (!j.authenticationPresent || !j._authToken) {\n  return [{json: reply({message:'Cette demande nécessite une authentification. Veuillez vous connecter pour continuer.',\n    sessionId:j.sessionId, correlationId:j.correlationId, intent:j.intent,\n    status:'AUTH_REQUIRED', requiresAuthentication:true,\n    action:{type:'GO_TO_LOGIN', label:'Se connecter'}, errorCode:'AUTH_REQUIRED'})}];\n}\n// LISTE BLANCHE STRICTE : uniquement des outils de LECTURE du serveur MCP existant.\n// createPayment / blockCard / createLoan sont volontairement ABSENTS de cet agent.\nconst READ_ONLY_TOOLS = ['listMyAccounts','getAccount','getPayment','getCard','getLoan'];\nconst FORBIDDEN = ['createPayment','createTransfer','executePayment','executeTransfer','blockCard','createLoan'];\n\nfunction norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');}\nconst n = norm(j.message);\nconst isTransfer = j.intent === 'TRANSFER';\n\n// Extraction DETERMINISTE du montant et de la devise (aucun LLM).\nconst mAmount = n.match(/(\\d+(?:[.,]\\d{1,2})?)\\s*(mad|dh|dhs|dirham|eur|euro|usd)?/);\nlet amount = null, currency = 'MAD';\nif (mAmount) {\n  const v = parseFloat(mAmount[1].replace(',','.'));\n  if (isFinite(v) && v > 0) amount = v;\n  const c = mAmount[2];\n  if (c) currency = (c==='eur'||c==='euro') ? 'EUR' : (c==='usd' ? 'USD' : 'MAD');\n}\n// Nom de beneficiaire evoque : segment apres \"a\" / \"vers\" / \"pour\".\nlet beneficiaryHint = null;\n// NB : \\b ne fonctionne pas autour de \"à\" (caractere non-\\w) -- on borne donc sur l'espace.\nconst mBen = String(j.message||'').match(/(?:^|\\s)(?:a|à|au|vers|pour)\\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'\\- ]{1,40})/i);\nif (mBen) beneficiaryHint = mBen[1].trim().replace(/\\s+(le|la|les|mon|ma|mes|du|de)\\b.*$/i,'').trim();\n\nreturn [{json:{\n  _ok:true, sessionId:j.sessionId, correlationId:j.correlationId,\n  taskId:j.taskId || ('task-' + $execution.id), intent:j.intent, message:j.message,\n  subjectFingerprint:j.subjectFingerprint || null,\n  isTransfer, amount, currency, beneficiaryHint,\n  readOnlyTools:READ_ONLY_TOOLS, forbiddenTools:FORBIDDEN,\n  mcpTool: isTransfer ? 'listMyAccounts'\n    : (/carte/.test(n) ? 'getCard' : (/pret|credit/.test(n) ? 'getLoan'\n    : (/virement|paiement|transaction|releve/.test(n) ? 'getPayment' : 'listMyAccounts'))),\n  _authToken:j._authToken\n}}];\n"
+      },
+      "id": "c1849de8-5b2f-42ad-aecf-1b34c0445c0f",
+      "name": "Agent 3 Guard And Parse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1120,
+        352
+      ],
+      "notes": "Liste blanche LECTURE SEULE. createPayment/blockCard/createLoan absents par construction."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "2ee883f4-6b21-4821-8f3b-2050b41c4565",
+      "name": "IF Authenticated",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -896,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://mcp-server:8086/mcp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"initialize\",\n  \"params\": {\n    \"protocolVersion\": \"2024-11-05\",\n    \"capabilities\": {},\n    \"clientInfo\": {\n      \"name\": \"n8n-banking-chat\",\n      \"version\": \"1.0\"\n    }\n  }\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "id": "084acafc-34a6-4a05-a160-16e7f2b95dc2",
+      "name": "MCP Initialize",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -688,
+        304
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nfunction parseMcp(raw){\n  if(raw==null) return null;\n  const t = typeof raw === 'string' ? raw : JSON.stringify(raw);\n  for(const line of t.split(/\\r?\\n/)){\n    const s = line.trim();\n    if(!s) continue;\n    const j = s.startsWith('data:') ? s.slice(5).trim() : (s.startsWith('{') ? s : null);\n    if(!j) continue;\n    try { return JSON.parse(j); } catch(e) {}\n  }\n  return null;\n}\nfunction mcpText(env){\n  const c = env && env.result && env.result.content;\n  if(Array.isArray(c) && c.length && typeof c[0].text === 'string') return c[0].text;\n  return null;\n}\n\n// Recupere l'identifiant de session MCP (en-tete Mcp-Session-Id) renvoye par 'initialize'.\nconst r = $input.first().json || {};\nconst h = r.headers || {};\nconst sid = h['mcp-session-id'] || h['Mcp-Session-Id'] || null;\nconst prev = $('Agent 3 Guard And Parse').first().json;\nif (!sid) {\n  return [{json: Object.assign({}, prev, {_mcpError:'MCP_UNAVAILABLE'})}];\n}\nreturn [{json: Object.assign({}, prev, {mcpSessionId: sid})}];\n"
+      },
+      "id": "6d19183f-74a0-4a45-8c59-fec48ff724ce",
+      "name": "Extract MCP Session",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.isTransfer }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "d476f5e5-d7ff-409c-82ed-af1f54ae849e",
+      "name": "IF Transfer Intent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -240,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://mcp-server:8086/mcp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            },
+            {
+              "name": "Mcp-Session-Id",
+              "value": "={{ $json.mcpSessionId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"jsonrpc\": \"2.0\",\n  \"id\": 2,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"{{ $('Agent 3 Guard And Parse').first().json.mcpTool }}\",\n    \"arguments\": {\n      \"bearerToken\": \"{{ $('Agent 3 Guard And Parse').first().json._authToken }}\"\n    }\n  }\n}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "id": "401c2cca-0345-4615-b14b-4fcf2ab4fca3",
+      "name": "MCP Read Tool Call",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        432
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nfunction parseMcp(raw){\n  if(raw==null) return null;\n  const t = typeof raw === 'string' ? raw : JSON.stringify(raw);\n  for(const line of t.split(/\\r?\\n/)){\n    const s = line.trim();\n    if(!s) continue;\n    const j = s.startsWith('data:') ? s.slice(5).trim() : (s.startsWith('{') ? s : null);\n    if(!j) continue;\n    try { return JSON.parse(j); } catch(e) {}\n  }\n  return null;\n}\nfunction mcpText(env){\n  const c = env && env.result && env.result.content;\n  if(Array.isArray(c) && c.length && typeof c[0].text === 'string') return c[0].text;\n  return null;\n}\n\n// Resultat d'un appel MCP en LECTURE SEULE.\nconst prev = $('Extract MCP Session').first().json;\nconst raw = $input.first().json;\nconst payload = raw && raw.data !== undefined\n  ? raw.data\n  : (raw && raw.body !== undefined ? raw.body : raw);\nconst env = parseMcp(payload);\nconst txt = mcpText(env);\n\nif (txt === null) {\n  return [{json: reply({message:\"Le service bancaire est momentanément indisponible. Réessayez dans quelques instants.\",\n    sessionId:prev.sessionId, correlationId:prev.correlationId, intent:prev.intent,\n    status:'FAILED', errorCode:'MCP_UNAVAILABLE'})}];\n}\n// Le serveur MCP renvoie le refus applicatif en clair : on le remonte sans exposer d'interne.\nif (/Action refusee par l'application \\(HTTP 401\\)/.test(txt)) {\n  return [{json: reply({message:'Votre session a expiré. Veuillez vous reconnecter.',\n    sessionId:prev.sessionId, correlationId:prev.correlationId, intent:prev.intent,\n    status:'AUTH_REQUIRED', requiresAuthentication:true,\n    action:{type:'GO_TO_LOGIN', label:'Se connecter'}, errorCode:'JWT_INVALID'})}];\n}\nif (/Action refusee par l'application \\(HTTP 40[34]\\)/.test(txt)) {\n  return [{json: reply({message:\"Vous n'avez pas accès à cette information.\",\n    sessionId:prev.sessionId, correlationId:prev.correlationId, intent:prev.intent,\n    status:'FORBIDDEN', errorCode:'ACCESS_DENIED'})}];\n}\nlet data = null; try { data = JSON.parse(txt); } catch(e) { data = null; }\nreturn [{json: reply({\n  message: \"Voici les informations issues de votre espace bancaire.\",\n  sessionId:prev.sessionId, correlationId:prev.correlationId, intent:prev.intent,\n  data: data !== null ? data : {raw:String(txt).slice(0,2000)},\n  sources:[{type:'MCP', ref:prev.mcpTool}]})}];\n"
+      },
+      "id": "79a66b20-b02a-4e7c-8985-aa618e5ea7cd",
+      "name": "Format Read Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://mcp-server:8086/mcp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            },
+            {
+              "name": "Mcp-Session-Id",
+              "value": "={{ $json.mcpSessionId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:\"2.0\", id:2, method:\"tools/call\", params:{\n  name: $('Agent 3 Guard And Parse').first().json.mcpTool,\n  arguments: { bearerToken: $('Agent 3 Guard And Parse').first().json._authToken }\n}}) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "id": "827ec3ef-15b9-441d-8960-d098dabebdc3",
+      "name": "MCP List My Accounts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        160
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "http://haproxy:8080/beneficiaries",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Agent 3 Guard And Parse').first().json._authToken }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "770bc1ba-0a6b-4e3a-8b5a-4ba9df837338",
+      "name": "Read Beneficiaries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "notes": "API metier reelle GET /beneficiaries (payments-service via HAProxy). Aucun acces direct a PostgreSQL."
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nfunction parseMcp(raw){\n  if(raw==null) return null;\n  const t = typeof raw === 'string' ? raw : JSON.stringify(raw);\n  for(const line of t.split(/\\r?\\n/)){\n    const s = line.trim();\n    if(!s) continue;\n    const j = s.startsWith('data:') ? s.slice(5).trim() : (s.startsWith('{') ? s : null);\n    if(!j) continue;\n    try { return JSON.parse(j); } catch(e) {}\n  }\n  return null;\n}\nfunction mcpText(env){\n  const c = env && env.result && env.result.content;\n  if(Array.isArray(c) && c.length && typeof c[0].text === 'string') return c[0].text;\n  return null;\n}\n\n// ---- Preparation d'un virement : LECTURE SEULE + construction du message A2A ----\nconst prev = $('Extract MCP Session').first().json;\nconst accRaw = $input.first().json;\nconst env = parseMcp(accRaw && accRaw.body !== undefined ? accRaw.body : accRaw);\nconst txt = mcpText(env);\n\nif (txt && /HTTP 401/.test(txt)) {\n  return [{json: reply({message:'Votre session a expiré. Veuillez vous reconnecter.',\n    sessionId:prev.sessionId, correlationId:prev.correlationId, intent:'TRANSFER',\n    status:'AUTH_REQUIRED', requiresAuthentication:true,\n    action:{type:'GO_TO_LOGIN', label:'Se connecter'}, errorCode:'JWT_INVALID'})}];\n}\nlet accounts = []; try { const p = JSON.parse(txt); accounts = Array.isArray(p) ? p : (p ? [p] : []); } catch(e) {}\n\n// Beneficiaires : API metier reelle (lecture) exposee par payments-service via la gateway.\nlet beneficiaries = [];\ntry {\n  const b = $('Read Beneficiaries').first().json;\n  const arr = b && b.body !== undefined ? b.body : b;\n  beneficiaries = Array.isArray(arr) ? arr : (typeof arr === 'string' ? JSON.parse(arr) : []);\n} catch(e) { beneficiaries = []; }\n\nfunction norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'');}\nconst hint = norm(prev.beneficiaryHint);\nlet ben = null;\nif (hint) ben = beneficiaries.find(x => norm(x.label) === hint)\n             || beneficiaries.find(x => norm(x.label).includes(hint) || hint.includes(norm(x.label)));\nif (!ben && beneficiaries.length === 1) ben = beneficiaries[0];\n\nconst src = accounts.length === 1 ? accounts[0] : null;\n\n// ---- Verifications de LECTURE uniquement ----\nconst checks = {\n  sourceAccountAccessible: !!(src && src.id != null),\n  beneficiaryValidated: !!(ben && ben.id != null),\n  amountValid: typeof prev.amount === 'number' && isFinite(prev.amount) && prev.amount > 0,\n  balanceObserved: !!(src && src.balance != null)\n};\nconst missingFields = [];\nif (!checks.sourceAccountAccessible) missingFields.push('sourceAccountId');\nif (!checks.beneficiaryValidated) missingFields.push('beneficiaryId');\nif (!checks.amountValid) missingFields.push('amount');\n\nif (missingFields.length) {\n  const q = [];\n  if (missingFields.includes('amount')) q.push('le montant à virer');\n  if (missingFields.includes('beneficiaryId')) q.push('le bénéficiaire (parmi ceux enregistrés dans votre espace)');\n  if (missingFields.includes('sourceAccountId')) q.push('le compte à débiter');\n  return [{json: reply({\n    message:\"Pour préparer ce virement, il me manque \" + q.join(' et ') + \". Pouvez-vous préciser ?\",\n    sessionId:prev.sessionId, correlationId:prev.correlationId, intent:'TRANSFER',\n    status:'NEEDS_INPUT', errorCode:'MISSING_FIELDS',\n    data:{missingFields, availableBeneficiaries: beneficiaries.map(x=>({id:x.id,label:x.label}))}})}];\n}\n\n// Solde insuffisant : constate en LECTURE, refuse avant toute suite.\nif (checks.balanceObserved && Number(src.balance) < Number(prev.amount)) {\n  return [{json: reply({message:\"Le solde de votre compte ne permet pas ce virement.\",\n    sessionId:prev.sessionId, correlationId:prev.correlationId, intent:'TRANSFER',\n    status:'REJECTED', errorCode:'INSUFFICIENT_FUNDS'})}];\n}\n\n// ---- Message Agent-to-Agent : AUCUN JWT, AUCUN secret ----\nconst a2a = {\n  protocolVersion:'1.0',\n  taskId: prev.taskId,\n  correlationId: prev.correlationId,\n  sessionId: prev.sessionId,\n  sourceAgent:'banking-read-agent',\n  targetAgent:'secure-transfer-agent',\n  intent:'CREATE_TRANSFER',\n  authenticationContext:{ authenticationPresent:true, subjectFingerprint: prev.subjectFingerprint || null },\n  // paymentDraft aligne sur le schema REEL de l'outil MCP createPayment\n  // (bearerToken, fromAccountId, beneficiaryId, amount). 'currency' est conserve pour\n  // l'affichage uniquement : l'API /payments ne l'accepte pas aujourd'hui.\n  paymentDraft:{ sourceAccountId: src.id, beneficiaryId: ben.id, destinationAccountId: ben.accountId != null ? ben.accountId : null,\n                 amount: prev.amount, currency: prev.currency || 'MAD' },\n  checks, missingFields:[], status:'DRAFT',\n  display:{ sourceAccountLabel: src.iban ? ('Compte ****' + String(src.iban).slice(-4)) : 'Compte principal',\n            beneficiaryLabel: ben.label || 'Bénéficiaire' }\n};\nreturn [{json:{ _a2a:a2a, _authToken: prev._authToken, sessionId: prev.sessionId,\n                correlationId: prev.correlationId, intent:'TRANSFER' }}];\n"
+      },
+      "id": "a6786896-425e-4a3d-ab2a-a5db7ce939b7",
+      "name": "Build A2A Draft",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._a2a !== undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "9ba2c54a-2dd5-481b-b0bc-e0f90b539b14",
+      "name": "IF Draft Ready",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "yoKGJVOQbVQzLg7h",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/yoKGJVOQbVQzLg7h",
+          "cachedResultName": "BANKING-CHAT-04-SECURE-TRANSFER"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b889fee7-7104-4d59-8899-5a9d20e6f269",
+      "name": "A2A Call Agent 4",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        80
+      ],
+      "notes": "Communication Agent-to-Agent : le message A2A ne contient JAMAIS le JWT."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        384
+      ],
+      "id": "a8ffca5d-26ff-4b03-8a12-61546f95451b",
+      "name": "Return Missing Transfer Information"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Execute Sub-workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Agent 3 Guard And Parse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent 3 Guard And Parse": {
+      "main": [
+        [
+          {
+            "node": "IF Authenticated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Authenticated": {
+      "main": [
+        [
+          {
+            "node": "MCP Initialize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Initialize": {
+      "main": [
+        [
+          {
+            "node": "Extract MCP Session",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract MCP Session": {
+      "main": [
+        [
+          {
+            "node": "IF Transfer Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Transfer Intent": {
+      "main": [
+        [
+          {
+            "node": "Read Beneficiaries",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "MCP Read Tool Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Beneficiaries": {
+      "main": [
+        [
+          {
+            "node": "MCP List My Accounts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP List My Accounts": {
+      "main": [
+        [
+          {
+            "node": "Build A2A Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Read Tool Call": {
+      "main": [
+        [
+          {
+            "node": "Format Read Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build A2A Draft": {
+      "main": [
+        [
+          {
+            "node": "IF Draft Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Draft Ready": {
+      "main": [
+        [
+          {
+            "node": "A2A Call Agent 4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Missing Transfer Information",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "010f3250-af97-41ac-bf6d-f01b037310bd",
+  "meta": {
+    "instanceId": "e0502e3352065d674fec19f4ce4fdce3d968ea8eee99deb9364ddc65ba26aa10"
+  },
+  "nodeGroups": [],
+  "id": "QXqZbToshDx6HTod",
+  "tags": []
+}

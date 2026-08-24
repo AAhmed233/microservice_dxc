@@ -2,6 +2,7 @@ import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useLanguage } from "../i18n/LanguageContext";
+import { BankingChatbot } from "../components/chatbot/BankingChatbot";
 
 const featureKeys = [
   { icon: "🏦", key: "accounts" as const },
@@ -96,6 +97,9 @@ export function LandingPage() {
       </div>
 
       <footer className="public-footer">{t("landing.footer")}</footer>
+
+      {/* Assistant bancaire public : page d'accueil, avant authentification, aucune donnée personnelle. */}
+      <BankingChatbot context="landing" />
     </div>
   );
 }

@@ -1,0 +1,344 @@
+{
+  "name": "BANKING-CHAT-05-TRANSFER-CONFIRMATION",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "2d90e16c-8bdf-4b60-8e8f-472acb03facd",
+      "name": "Execute Sub-workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// WORKFLOW 05 -- proprietaire unique du cycle de vie du brouillon de virement.\n// Operations : STORE (appelee par l'agent 4) | CONFIRM | CANCEL (appelees par le routeur 00).\nconst crypto = require('crypto');\nconst inp = $input.first().json || {};\nconst store = $getWorkflowStaticData('global');\nif (!store.drafts) store.drafts = {};\nconst now = Date.now();\n\n// Purge des brouillons expires (hygiene : aucune donnee sensible conservee inutilement).\nfor (const k of Object.keys(store.drafts)) {\n  if (store.drafts[k] && store.drafts[k].expiresAt < now - 3600000) delete store.drafts[k];\n}\n\nfunction ko(errorCode, message, status){\n  return [{json: reply({message, sessionId:inp.sessionId||null, correlationId:inp.correlationId||null,\n    intent:'TRANSFER', status:status||'REJECTED', errorCode})}];\n}\n\n// ---------- STORE ----------\nconst s = inp._store || (inp.operation === 'STORE' ? inp : null);\nif (s && s.operation === 'STORE') {\n  store.drafts[s.confirmationId] = {\n    confirmationId:s.confirmationId, idempotencyKey:s.idempotencyKey,\n    draftFingerprint:s.draftFingerprint, sessionId:s.sessionId, taskId:s.taskId,\n    correlationId:s.correlationId, subjectFingerprint:s.subjectFingerprint,\n    payment:s.payment, summary:s.summary, status:'PENDING',\n    createdAt:now, expiresAt: now + (Number(s.ttlSeconds||300) * 1000),\n    paymentId:null, attempts:0\n  };\n  return [{json: Object.assign({}, inp, {_stored:true})}];\n}\n\n// ---------- CONFIRM / CANCEL ----------\nconst confirmationId = inp.confirmationId;\nif (!confirmationId) return ko('CONFIRMATION_MISSING','Aucune confirmation en attente.');\nconst d = store.drafts[confirmationId];\nif (!d) return ko('CONFIRMATION_NOT_FOUND',\"Cette confirmation n'existe plus. Veuillez relancer votre demande de virement.\");\nif (d.sessionId !== inp.sessionId) return ko('CONFIRMATION_SESSION_MISMATCH','Confirmation invalide.','FORBIDDEN');\nif (d.subjectFingerprint && inp.subjectFingerprint && d.subjectFingerprint !== inp.subjectFingerprint)\n  return ko('CONFIRMATION_USER_MISMATCH','Confirmation invalide.','FORBIDDEN');\n\n// Annulation explicite : aucun appel de paiement, jamais.\nif (inp.intent === 'PAYMENT_CANCELLATION' || inp.confirmed === false) {\n  d.status = 'CANCELLED';\n  return [{json: reply({message:\"Le virement a été annulé. Aucune opération n'a été effectuée.\",\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER', status:'CANCELLED'})}];\n}\nif (inp.confirmed !== true) return ko('CONFIRMATION_NOT_CONFIRMED','Confirmation requise pour poursuivre.','AWAITING_CONFIRMATION');\nif (!inp.authenticationPresent || !inp._authToken)\n  return [{json: reply({message:'Cette demande nécessite une authentification. Veuillez vous connecter pour continuer.',\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'AUTH_REQUIRED', requiresAuthentication:true,\n    action:{type:'GO_TO_LOGIN', label:'Se connecter'}, errorCode:'AUTH_REQUIRED'})}];\n\nif (d.expiresAt < now) { d.status = 'EXPIRED';\n  return ko('CONFIRMATION_EXPIRED','Le délai de confirmation est dépassé. Veuillez relancer votre demande de virement.'); }\nif (d.status === 'EXECUTED')\n  return [{json: reply({message:\"Ce virement a déjà été exécuté.\",\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'EXECUTED', data:{paymentId:d.paymentId}, errorCode:'CONFIRMATION_ALREADY_USED'})}];\nif (d.status === 'EXECUTING') return ko('CONFIRMATION_IN_PROGRESS',\"Ce virement est déjà en cours de traitement.\",'IN_PROGRESS');\nif (d.status === 'CANCELLED') return ko('CONFIRMATION_CANCELLED','Cette confirmation a été annulée.');\nif (d.status !== 'PENDING') return ko('CONFIRMATION_INVALID_STATE','Confirmation invalide.');\n\n// Le brouillon n'a pas ete altere depuis le resume presente a l'utilisateur.\nconst canonical = JSON.stringify({s:d.payment.fromAccountId, b:d.payment.beneficiaryId,\n  a:Number(d.payment.amount), c:d.payment.currency, sess:d.sessionId});\nif (crypto.createHash('sha256').update(canonical).digest('hex') !== d.draftFingerprint)\n  return ko('DRAFT_TAMPERED','La demande a changé. Veuillez recommencer le virement.');\n\n// Transition atomique PENDING -> EXECUTING : bloque le double clic / la double confirmation.\nd.status = 'EXECUTING'; d.attempts = (d.attempts || 0) + 1; d.executingAt = now;\n\nreturn [{json:{ _execute:true, confirmationId, sessionId:inp.sessionId, correlationId:inp.correlationId,\n  idempotencyKey:d.idempotencyKey, payment:d.payment, summary:d.summary, _authToken:inp._authToken }}];\n"
+      },
+      "id": "cf11b1ee-dcf0-4105-9f74-50146b2ab075",
+      "name": "Draft State Machine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -480,
+        128
+      ],
+      "notes": "Machine a etats du brouillon (PENDING/EXECUTING/EXECUTED/CANCELLED/FAILED/EXPIRED). Stockage : $getWorkflowStaticData -- stockage technique n8n, JAMAIS une base bancaire."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._stored }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "4ea54163-f43c-4331-b57e-41f477f93d1c",
+      "name": "IF Store Operation",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -240,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// STORE : rien a renvoyer au frontend, on rend la main a l'agent 4.\nreturn [{json: $input.first().json}];\n"
+      },
+      "id": "e9339aa3-a1b7-4c83-9966-0ce8f77ed41d",
+      "name": "Return Stored",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._execute }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "81907176-f19b-4f1a-9f86-212995e9e233",
+      "name": "IF Execute Payment",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://mcp-server:8086/mcp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:\"2.0\", id:1, method:\"initialize\", params:{protocolVersion:\"2024-11-05\", capabilities:{}, clientInfo:{name:\"n8n-banking-transfer\", version:\"1.0\"}}}) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 20000
+        }
+      },
+      "id": "9f33d3b0-bb04-4c8b-8f31-d6cb81a23071",
+      "name": "MCP Initialize 05",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        192
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst r = $input.first().json || {};\nconst h = r.headers || {};\nconst sid = h['mcp-session-id'] || h['Mcp-Session-Id'] || null;\nconst prev = $('Draft State Machine').first().json;\nreturn [{json: Object.assign({}, prev, {mcpSessionId: sid})}];\n"
+      },
+      "id": "dc675062-47b9-41f0-bab5-380df7490709",
+      "name": "Extract MCP Session 05",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://mcp-server:8086/mcp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            },
+            {
+              "name": "Mcp-Session-Id",
+              "value": "={{ $json.mcpSessionId }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:\"2.0\", id:2, method:\"tools/call\", params:{\n  name: \"createPayment\",\n  arguments: {\n    bearerToken: $json._authToken,\n    fromAccountId: $json.payment.fromAccountId,\n    beneficiaryId: $json.payment.beneficiaryId,\n    amount: $json.payment.amount\n  }\n}}) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "5689c6a5-6243-4f85-8ac2-69273a895796",
+      "name": "MCP Create Payment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        192
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput",
+      "notes": "SEUL appel d'ecriture de toute l'architecture. Le JWT part uniquement ici, dans l'appel technique MCP. Une seule tentative : aucun retry automatique (retryOnFail=false) pour eviter toute double execution."
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nfunction parseMcp(raw){\n  if(raw==null) return null;\n  const t = typeof raw === 'string' ? raw : JSON.stringify(raw);\n  for(const line of t.split(/\\r?\\n/)){\n    const s = line.trim();\n    if(!s) continue;\n    const j = s.startsWith('data:') ? s.slice(5).trim() : (s.startsWith('{') ? s : null);\n    if(!j) continue;\n    try { return JSON.parse(j); } catch(e) {}\n  }\n  return null;\n}\nfunction mcpText(env){\n  const c = env && env.result && env.result.content;\n  if(Array.isArray(c) && c.length && typeof c[0].text === 'string') return c[0].text;\n  return null;\n}\n\n// Resultat REEL du service de paiement. Aucun faux succes n'est jamais fabrique ici.\nconst prev = $('Extract MCP Session 05').first().json;\nconst store = $getWorkflowStaticData('global');\nconst d = store.drafts && store.drafts[prev.confirmationId];\nconst raw = $input.first().json;\nconst env = parseMcp(raw && raw.body !== undefined ? raw.body : raw);\nconst txt = mcpText(env);\n\nfunction fail(errorCode, message){\n  if (d) { d.status = 'FAILED'; d.lastError = errorCode; }\n  return [{json: reply({message, sessionId:prev.sessionId, correlationId:prev.correlationId,\n    intent:'TRANSFER', status:'FAILED', errorCode})}];\n}\n\nif (txt === null) return fail('MONEY_SERVER_UNAVAILABLE',\n  \"Le service de paiement est momentanément indisponible. Aucun virement n'a été effectué. Réessayez dans quelques instants.\");\nif (/HTTP 401/.test(txt)) return fail('JWT_INVALID',\"Votre session a expiré. Aucun virement n'a été effectué.\");\nif (/HTTP 403/.test(txt)) return fail('ACCESS_DENIED',\"Ce compte ne vous appartient pas. Aucun virement n'a été effectué.\");\nif (/HTTP 400/.test(txt)) return fail('BENEFICIARY_NOT_FOUND',\"Le bénéficiaire est introuvable. Aucun virement n'a été effectué.\");\nif (/Action refusee par l'application/.test(txt)) return fail('PAYMENT_REJECTED',\n  \"L'opération a été refusée par votre banque. Aucun virement n'a été effectué.\");\n\nlet payment = null; try { payment = JSON.parse(txt); } catch(e) { payment = null; }\nif (!payment || payment.id == null) return fail('PAYMENT_UNCONFIRMED',\n  \"Le résultat de l'opération n'a pas pu être confirmé. Aucun succès ne peut être garanti : vérifiez la page « Virements » avant de réessayer.\");\n\n// Succes REEL uniquement : identifiant de paiement renvoye par le service.\nif (d) { d.status = 'EXECUTED'; d.paymentId = payment.id; d.executedAt = Date.now(); }\nreturn [{json: reply({\n  message:\"Votre virement de \" + prev.summary.amount + \" \" + prev.summary.currency +\n          \" vers \" + prev.summary.beneficiaryLabel + \" a bien été enregistré.\",\n  sessionId:prev.sessionId, correlationId:prev.correlationId, intent:'TRANSFER',\n  status:'EXECUTED', data:{paymentId:payment.id, status:payment.status || null},\n  sources:[{type:'MCP', ref:'createPayment'}]})}];\n"
+      },
+      "id": "814867c9-a7d2-44c2-9a6e-3db0be7cc6fa",
+      "name": "Handle Payment Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loop over input items and add a new field called 'myNewField' to \n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        416
+      ],
+      "id": "7c57aee2-e2ea-4e41-a4cb-70460d8acda7",
+      "name": "Return Non-Executable Confirmation"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Execute Sub-workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Draft State Machine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft State Machine": {
+      "main": [
+        [
+          {
+            "node": "IF Store Operation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Store Operation": {
+      "main": [
+        [
+          {
+            "node": "Return Stored",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF Execute Payment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Execute Payment": {
+      "main": [
+        [
+          {
+            "node": "MCP Initialize 05",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Non-Executable Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Initialize 05": {
+      "main": [
+        [
+          {
+            "node": "Extract MCP Session 05",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract MCP Session 05": {
+      "main": [
+        [
+          {
+            "node": "MCP Create Payment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Create Payment": {
+      "main": [
+        [
+          {
+            "node": "Handle Payment Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "74e93d44-089f-4382-9c3f-f65d45ce4bba",
+  "meta": {
+    "instanceId": "e0502e3352065d674fec19f4ce4fdce3d968ea8eee99deb9364ddc65ba26aa10"
+  },
+  "nodeGroups": [],
+  "id": "S3GiCfgLuuwugEQy",
+  "tags": []
+}

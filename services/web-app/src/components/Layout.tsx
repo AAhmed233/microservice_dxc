@@ -4,6 +4,7 @@ import { NavLink } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useLanguage } from "../i18n/LanguageContext";
 import { TopBar } from "./TopBar";
+import { BankingChatbot } from "./chatbot/BankingChatbot";
 
 const userLinks = [
   { to: "/dashboard", key: "nav.dashboard" as const },
@@ -72,6 +73,10 @@ export function Layout({ children }: { children: ReactNode }) {
         <TopBar sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((v) => !v)} />
         <main className="main-content">{children}</main>
       </div>
+
+      {/* Assistant bancaire authentifié : disponible sur le tableau de bord et toutes les pages
+          protégées par ce Layout (voir App.tsx). Lit lui-même l'état de connexion réel. */}
+      <BankingChatbot context="authenticated" />
     </div>
   );
 }

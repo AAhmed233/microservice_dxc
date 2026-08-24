@@ -1,0 +1,57 @@
+{
+  "name": "BANKING-CHAT-99-ERROR-HANDLER",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "52592733-8cd2-481e-bc4a-ee11197028b7",
+      "name": "Execute Sub-workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// Catalogue central : code d'erreur stable -> message utilisateur. Aucun detail interne expose.\nconst j = $input.first().json || {};\nconst CATALOG = {\n  METHOD_NOT_ALLOWED:      ['Requête non autorisée.', 'REJECTED'],\n  UNSUPPORTED_MEDIA_TYPE:  ['Format de requête non supporté.', 'REJECTED'],\n  INVALID_BODY:            ['Requête invalide.', 'REJECTED'],\n  EMPTY_MESSAGE:           ['Votre message est vide. Posez-moi une question.', 'REJECTED'],\n  MESSAGE_TOO_LONG:        ['Votre message est trop long. Reformulez-le plus brièvement.', 'REJECTED'],\n  INVALID_SESSION:         ['Session invalide. Rechargez la page et réessayez.', 'REJECTED'],\n  UNKNOWN_INTENT:          [\"Je n'ai pas bien compris. Pouvez-vous reformuler ?\", 'NEEDS_CLARIFICATION'],\n  AUTH_REQUIRED:           ['Cette demande nécessite une authentification. Veuillez vous connecter pour continuer.', 'AUTH_REQUIRED'],\n  JWT_INVALID:             ['Votre session a expiré. Veuillez vous reconnecter.', 'AUTH_REQUIRED'],\n  ACCESS_DENIED:           [\"Vous n'avez pas accès à cette information.\", 'FORBIDDEN'],\n  AI_INVALID_RESPONSE:     [\"Je ne suis pas en mesure de répondre pour le moment.\", 'DEGRADED'],\n  AI_PRIMARY_UNAVAILABLE:  [\"Je ne suis pas en mesure de répondre pour le moment.\", 'DEGRADED'],\n  AI_ALL_KEYS_UNAVAILABLE: [\"Le service de conversation est momentanément indisponible. Réessayez dans quelques instants.\", 'FAILED'],\n  FAQ_NO_MATCH:            [\"Je n'ai pas cette information dans ma base de réponses validées.\", 'NO_ANSWER'],\n  MCP_TOOL_UNKNOWN:        [\"Cette action n'est pas disponible.\", 'REJECTED'],\n  MCP_UNAVAILABLE:         ['Le service bancaire est momentanément indisponible. Réessayez dans quelques instants.', 'FAILED'],\n  MONEY_SERVER_UNAVAILABLE:[\"Le service de paiement est momentanément indisponible. Aucun virement n'a été effectué.\", 'FAILED'],\n  TIMEOUT:                 ['Le service met trop de temps à répondre. Réessayez dans quelques instants.', 'FAILED'],\n  ACCOUNT_NOT_ACCESSIBLE:  ['Ce compte ne vous est pas accessible.', 'FORBIDDEN'],\n  BENEFICIARY_NOT_FOUND:   ['Le bénéficiaire est introuvable.', 'REJECTED'],\n  BENEFICIARY_NOT_VALIDATED:[\"Le bénéficiaire n'a pas pu être validé.\", 'REJECTED'],\n  MISSING_FIELDS:          ['Il me manque des informations pour continuer.', 'NEEDS_INPUT'],\n  AMOUNT_INVALID:          ['Le montant indiqué est invalide.', 'REJECTED'],\n  CURRENCY_NOT_ALLOWED:    [\"Cette devise n'est pas autorisée.\", 'REJECTED'],\n  INSUFFICIENT_FUNDS:      ['Le solde de votre compte ne permet pas ce virement.', 'REJECTED'],\n  CONFIRMATION_MISSING:    ['Aucune confirmation en attente.', 'REJECTED'],\n  CONFIRMATION_NOT_FOUND:  [\"Cette confirmation n'existe plus. Relancez votre demande.\", 'REJECTED'],\n  CONFIRMATION_EXPIRED:    ['Le délai de confirmation est dépassé. Relancez votre demande.', 'REJECTED'],\n  CONFIRMATION_CANCELLED:  ['Cette confirmation a été annulée.', 'CANCELLED'],\n  CONFIRMATION_ALREADY_USED:['Ce virement a déjà été exécuté.', 'EXECUTED'],\n  CONFIRMATION_IN_PROGRESS:['Ce virement est déjà en cours de traitement.', 'IN_PROGRESS'],\n  CONFIRMATION_SESSION_MISMATCH:['Confirmation invalide.', 'FORBIDDEN'],\n  CONFIRMATION_USER_MISMATCH:['Confirmation invalide.', 'FORBIDDEN'],\n  DRAFT_TAMPERED:          ['La demande a changé. Veuillez recommencer le virement.', 'REJECTED'],\n  A2A_INVALID:             ['Demande de virement invalide.', 'REJECTED'],\n  A2A_SOURCE_FORBIDDEN:    ['Demande de virement non autorisée.', 'FORBIDDEN'],\n  A2A_SECRET_LEAK:         ['Demande de virement invalide.', 'REJECTED'],\n  PAYMENT_REJECTED:        [\"L'opération a été refusée par votre banque. Aucun virement n'a été effectué.\", 'FAILED'],\n  PAYMENT_UNCONFIRMED:     [\"Le résultat de l'opération n'a pas pu être confirmé. Vérifiez la page « Virements » avant de réessayer.\", 'FAILED'],\n  MICROSERVICE_ERROR:      ['Une erreur technique est survenue. Réessayez dans quelques instants.', 'FAILED']\n};\nconst codeKey = j.errorCode && CATALOG[j.errorCode] ? j.errorCode : 'MICROSERVICE_ERROR';\nconst [msg, status] = CATALOG[codeKey];\nconst isAuth = status === 'AUTH_REQUIRED';\nreturn [{json: reply({\n  message: j._message && codeKey === 'MICROSERVICE_ERROR' ? String(j._message).slice(0,300) : msg,\n  sessionId:j.sessionId, correlationId:j.correlationId, intent:j.intent || 'UNKNOWN',\n  status, requiresAuthentication:isAuth,\n  action: isAuth ? {type:'GO_TO_LOGIN', label:'Se connecter'} : null,\n  errorCode:codeKey})}];\n"
+      },
+      "id": "667ee376-17c3-4041-855a-efdcda281ab4",
+      "name": "Map Error To User Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "notes": "Jamais de stack trace, d'URL interne, de SQL, de credential ni de JWT dans la reponse."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Execute Sub-workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Map Error To User Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "1d24ef2d-9332-4785-bf93-01ba8c373e75",
+  "meta": {
+    "instanceId": "e0502e3352065d674fec19f4ce4fdce3d968ea8eee99deb9364ddc65ba26aa10"
+  },
+  "nodeGroups": [],
+  "id": "YAsJfyQSKXWEcIeQ",
+  "tags": []
+}
