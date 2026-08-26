@@ -82,7 +82,7 @@ spec:
                           --context `pwd` \
                           --dockerfile `pwd`/Dockerfile \
                           --destination ${IMAGE_TAG} \
-                          --build-arg VITE_API_BASE=http://192.168.11.67:30082 \
+                          --build-arg VITE_API_BASE=http://192.168.11.67:30070 \
                           --insecure \
                           --skip-tls-verify
                         """
