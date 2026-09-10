@@ -46,11 +46,17 @@ services:
   accounts-service:
     build: ./services/accounts-service
     container_name: accounts-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
     depends_on:
       accounts-db:
         condition: service_healthy
       auth-service:
-        condition: service_started
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     networks:
@@ -76,6 +82,12 @@ services:
   auth-service:
     build: ./services/auth-service
     container_name: auth-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8082/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
     depends_on:
       auth-db:
         condition: service_healthy
@@ -102,11 +114,19 @@ services:
   payments-service:
     build: ./services/payments-service
     container_name: payments-service
+    environment:
+      TRANSFER_MAX_AMOUNT: ${TRANSFER_MAX_AMOUNT:-50000}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8083/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
     depends_on:
       payments-db:
         condition: service_healthy
       auth-service:
-        condition: service_started
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
     networks:
@@ -132,11 +152,17 @@ services:
   cards-service:
     build: ./services/cards-service
     container_name: cards-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8084/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
     depends_on:
       cards-db:
         condition: service_healthy
       auth-service:
-        condition: service_started
+        condition: service_healthy
     networks:
       - backend-network
 
@@ -160,11 +186,17 @@ services:
   loans-service:
     build: ./services/loans-service
     container_name: loans-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8085/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
     depends_on:
       loans-db:
         condition: service_healthy
       auth-service:
-        condition: service_started
+        condition: service_healthy
     networks:
       - backend-network
 
@@ -193,18 +225,24 @@ services:
       loans-db:
         condition: service_healthy
       auth-service:
-        condition: service_started
+        condition: service_healthy
       accounts-service:
-        condition: service_started
+        condition: service_healthy
       payments-service:
-        condition: service_started
+        condition: service_healthy
       cards-service:
-        condition: service_started
+        condition: service_healthy
       loans-service:
-        condition: service_started
+        condition: service_healthy
+    environment:
+      GATEWAY: http://haproxy:8080
     volumes:
       - ./scripts/seed-db.sh:/seed-db.sh:ro
-    entrypoint: ["sh", "/seed-db.sh"]
+    # L'image postgres:16 n'embarque pas curl : le script en depend entierement
+    # pour parler aux API REST via la gateway. Installe a chaque demarrage
+    # (image de base non modifiee) plutot qu'une image dediee, pour rester
+    # coherent avec le choix existant de reutiliser postgres:16 ici.
+    entrypoint: ["bash", "-c", "apt-get update -qq && apt-get install -y -qq --no-install-recommends curl > /dev/null && exec bash /seed-db.sh"]
     restart: "no"
     networks:
       - backend-network
@@ -240,7 +278,8 @@ services:
     networks:
       - backend-network
   n8n:
-    image: n8nio/n8n:latest
+    build: ./n8n   # image personnalisee (n8n/Dockerfile) : ajoute Nodemailer + le module local email-service
+    image: banking-n8n:local
     container_name: banking-n8n
     restart: unless-stopped
     ports:
@@ -259,6 +298,29 @@ services:
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_PERSONALIZATION_ENABLED: "false"
       NODE_FUNCTION_ALLOW_BUILTIN: "crypto"
+      # Autorise le node Code a faire require('nodemailer') et require('email-service')
+      # (module local installe par n8n/Dockerfile). Sans cette ligne, n8n bloque tout
+      # require() d'un paquet npm externe dans un node Code, meme s'il est installe.
+      NODE_FUNCTION_ALLOW_EXTERNAL: "nodemailer,email-service"
+      # Par defaut (versions recentes de n8n), les nodes Code n'ont PAS acces a
+      # $env pour des raisons de securite. Necessaire ici : Agent 4/5 lisent
+      # WEBHOOK_URL/SMTP_*/TRANSFER_OTP_RECIPIENT depuis $env (jamais de secret
+      # en dur dans le code). Sans cette ligne : "access to env vars denied".
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      # Virement Agent 4 : envoi reel du mail de validation via Nodemailer/Gmail.
+      # SMTP_PASSWORD doit etre un mot de passe d'application Google (compte avec
+      # validation en deux etapes activee), jamais le mot de passe du compte lui-meme.
+      # Ne JAMAIS committer de vraie valeur : ce champ est vide par defaut, a remplir
+      # uniquement dans le fichier .env local (non versionne).
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      # Aucun champ email n'existe sur les utilisateurs (JWT/app_user) : tous les
+      # emails de validation partent vers ce destinataire de test unique.
+      TRANSFER_OTP_RECIPIENT: ${TRANSFER_OTP_RECIPIENT:-}
     volumes:
       - n8n-data:/home/node/.n8n
     networks:

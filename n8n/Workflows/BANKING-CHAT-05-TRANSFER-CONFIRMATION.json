@@ -3,28 +3,29 @@
   "nodes": [
     {
       "parameters": {},
-      "id": "2d90e16c-8bdf-4b60-8e8f-472acb03facd",
+      "id": "5fd83035-b243-4cfc-a3c9-fe4260f4091d",
       "name": "Execute Sub-workflow Trigger",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1,
       "position": [
-        -720,
-        128
+        -512,
+        176
       ]
     },
     {
       "parameters": {
-        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// WORKFLOW 05 -- proprietaire unique du cycle de vie du brouillon de virement.\n// Operations : STORE (appelee par l'agent 4) | CONFIRM | CANCEL (appelees par le routeur 00).\nconst crypto = require('crypto');\nconst inp = $input.first().json || {};\nconst store = $getWorkflowStaticData('global');\nif (!store.drafts) store.drafts = {};\nconst now = Date.now();\n\n// Purge des brouillons expires (hygiene : aucune donnee sensible conservee inutilement).\nfor (const k of Object.keys(store.drafts)) {\n  if (store.drafts[k] && store.drafts[k].expiresAt < now - 3600000) delete store.drafts[k];\n}\n\nfunction ko(errorCode, message, status){\n  return [{json: reply({message, sessionId:inp.sessionId||null, correlationId:inp.correlationId||null,\n    intent:'TRANSFER', status:status||'REJECTED', errorCode})}];\n}\n\n// ---------- STORE ----------\nconst s = inp._store || (inp.operation === 'STORE' ? inp : null);\nif (s && s.operation === 'STORE') {\n  store.drafts[s.confirmationId] = {\n    confirmationId:s.confirmationId, idempotencyKey:s.idempotencyKey,\n    draftFingerprint:s.draftFingerprint, sessionId:s.sessionId, taskId:s.taskId,\n    correlationId:s.correlationId, subjectFingerprint:s.subjectFingerprint,\n    payment:s.payment, summary:s.summary, status:'PENDING',\n    createdAt:now, expiresAt: now + (Number(s.ttlSeconds||300) * 1000),\n    paymentId:null, attempts:0\n  };\n  return [{json: Object.assign({}, inp, {_stored:true})}];\n}\n\n// ---------- CONFIRM / CANCEL ----------\nconst confirmationId = inp.confirmationId;\nif (!confirmationId) return ko('CONFIRMATION_MISSING','Aucune confirmation en attente.');\nconst d = store.drafts[confirmationId];\nif (!d) return ko('CONFIRMATION_NOT_FOUND',\"Cette confirmation n'existe plus. Veuillez relancer votre demande de virement.\");\nif (d.sessionId !== inp.sessionId) return ko('CONFIRMATION_SESSION_MISMATCH','Confirmation invalide.','FORBIDDEN');\nif (d.subjectFingerprint && inp.subjectFingerprint && d.subjectFingerprint !== inp.subjectFingerprint)\n  return ko('CONFIRMATION_USER_MISMATCH','Confirmation invalide.','FORBIDDEN');\n\n// Annulation explicite : aucun appel de paiement, jamais.\nif (inp.intent === 'PAYMENT_CANCELLATION' || inp.confirmed === false) {\n  d.status = 'CANCELLED';\n  return [{json: reply({message:\"Le virement a été annulé. Aucune opération n'a été effectuée.\",\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER', status:'CANCELLED'})}];\n}\nif (inp.confirmed !== true) return ko('CONFIRMATION_NOT_CONFIRMED','Confirmation requise pour poursuivre.','AWAITING_CONFIRMATION');\nif (!inp.authenticationPresent || !inp._authToken)\n  return [{json: reply({message:'Cette demande nécessite une authentification. Veuillez vous connecter pour continuer.',\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'AUTH_REQUIRED', requiresAuthentication:true,\n    action:{type:'GO_TO_LOGIN', label:'Se connecter'}, errorCode:'AUTH_REQUIRED'})}];\n\nif (d.expiresAt < now) { d.status = 'EXPIRED';\n  return ko('CONFIRMATION_EXPIRED','Le délai de confirmation est dépassé. Veuillez relancer votre demande de virement.'); }\nif (d.status === 'EXECUTED')\n  return [{json: reply({message:\"Ce virement a déjà été exécuté.\",\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'EXECUTED', data:{paymentId:d.paymentId}, errorCode:'CONFIRMATION_ALREADY_USED'})}];\nif (d.status === 'EXECUTING') return ko('CONFIRMATION_IN_PROGRESS',\"Ce virement est déjà en cours de traitement.\",'IN_PROGRESS');\nif (d.status === 'CANCELLED') return ko('CONFIRMATION_CANCELLED','Cette confirmation a été annulée.');\nif (d.status !== 'PENDING') return ko('CONFIRMATION_INVALID_STATE','Confirmation invalide.');\n\n// Le brouillon n'a pas ete altere depuis le resume presente a l'utilisateur.\nconst canonical = JSON.stringify({s:d.payment.fromAccountId, b:d.payment.beneficiaryId,\n  a:Number(d.payment.amount), c:d.payment.currency, sess:d.sessionId});\nif (crypto.createHash('sha256').update(canonical).digest('hex') !== d.draftFingerprint)\n  return ko('DRAFT_TAMPERED','La demande a changé. Veuillez recommencer le virement.');\n\n// Transition atomique PENDING -> EXECUTING : bloque le double clic / la double confirmation.\nd.status = 'EXECUTING'; d.attempts = (d.attempts || 0) + 1; d.executingAt = now;\n\nreturn [{json:{ _execute:true, confirmationId, sessionId:inp.sessionId, correlationId:inp.correlationId,\n  idempotencyKey:d.idempotencyKey, payment:d.payment, summary:d.summary, _authToken:inp._authToken }}];\n"
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// Messages utilisateur localises (fr/en/ar/ar-MA). Les erreurs techniques\n// tres rares (A2A malforme etc.) restent en francais : seuls les messages\n// reellement vus par l'utilisateur pendant le cycle de confirmation sont ici.\nconst T = {\n  fr: {\n    notFound:\"Cette confirmation n'existe plus. Veuillez relancer votre demande de virement.\",\n    invalid:\"Confirmation invalide.\",\n    cancelled:\"Le virement a été annulé. Aucune opération n'a été effectuée.\",\n    notConfirmed:\"Confirmation requise pour poursuivre.\",\n    authRequired:\"Cette demande nécessite une authentification. Veuillez vous connecter pour continuer.\",\n    loginLabel:\"Se connecter\",\n    expired:\"Le délai de confirmation est dépassé. Veuillez relancer votre demande de virement.\",\n    alreadyExecuted:\"Ce virement a déjà été exécuté.\",\n    inProgress:\"Ce virement est déjà en cours de traitement.\",\n    alreadyCancelled:\"Cette confirmation a été annulée.\",\n    invalidState:\"Confirmation invalide.\",\n    tampered:\"La demande a changé. Veuillez recommencer le virement.\",\n    otpExpired:\"Le code de validation a expiré. Veuillez relancer votre demande de virement.\",\n    otpInvalid:\"Le code de validation est incorrect. Veuillez réessayer.\",\n    otpTooManyAttempts:\"Trop de tentatives incorrectes. Veuillez relancer votre demande de virement.\"\n  },\n  en: {\n    notFound:\"This confirmation no longer exists. Please start your transfer request again.\",\n    invalid:\"Invalid confirmation.\",\n    cancelled:\"The transfer was cancelled. No operation was performed.\",\n    notConfirmed:\"Confirmation is required to proceed.\",\n    authRequired:\"This request requires authentication. Please sign in to continue.\",\n    loginLabel:\"Sign in\",\n    expired:\"The confirmation window has expired. Please start your transfer request again.\",\n    alreadyExecuted:\"This transfer has already been executed.\",\n    inProgress:\"This transfer is already being processed.\",\n    alreadyCancelled:\"This confirmation was cancelled.\",\n    invalidState:\"Invalid confirmation.\",\n    tampered:\"The request has changed. Please start the transfer again.\",\n    otpExpired:\"The validation code has expired. Please start your transfer request again.\",\n    otpInvalid:\"The validation code is incorrect. Please try again.\",\n    otpTooManyAttempts:\"Too many incorrect attempts. Please start your transfer request again.\"\n  },\n  ar: {\n    notFound:\"لم يعد هذا التأكيد موجودًا. يرجى إعادة طلب التحويل.\",\n    invalid:\"تأكيد غير صالح.\",\n    cancelled:\"تم إلغاء التحويل. لم يتم تنفيذ أي عملية.\",\n    notConfirmed:\"التأكيد مطلوب للمتابعة.\",\n    authRequired:\"يتطلب هذا الطلب تسجيل الدخول. يرجى تسجيل الدخول للمتابعة.\",\n    loginLabel:\"تسجيل الدخول\",\n    expired:\"انتهت مهلة التأكيد. يرجى إعادة طلب التحويل.\",\n    alreadyExecuted:\"تم تنفيذ هذا التحويل بالفعل.\",\n    inProgress:\"هذا التحويل قيد المعالجة بالفعل.\",\n    alreadyCancelled:\"تم إلغاء هذا التأكيد.\",\n    invalidState:\"تأكيد غير صالح.\",\n    tampered:\"تغيّر الطلب. يرجى إعادة بدء التحويل.\",\n    otpExpired:\"انتهت صلاحية رمز التأكيد. يرجى إعادة طلب التحويل.\",\n    otpInvalid:\"رمز التأكيد غير صحيح. يرجى المحاولة مرة أخرى.\",\n    otpTooManyAttempts:\"عدد كبير جدًا من المحاولات غير الصحيحة. يرجى إعادة طلب التحويل.\"\n  },\n  'ar-MA': {\n    notFound:\"هاد التأكيد ماشي موجود دابا. عاود طلب التحويل ديالك.\",\n    invalid:\"التأكيد ماشي صحيح.\",\n    cancelled:\"تلغا التحويل. ما تدارت حتى عملية.\",\n    notConfirmed:\"خاص تأكيد باش نكملو.\",\n    authRequired:\"هاد الطلب خاصو تسجيل الدخول. دخل عافاك باش تكمل.\",\n    loginLabel:\"دخل\",\n    expired:\"الوقت ديال التأكيد سالا. عاود طلب التحويل ديالك.\",\n    alreadyExecuted:\"هاد التحويل تدار من قبل.\",\n    inProgress:\"هاد التحويل رايج كايتصاوب دابا.\",\n    alreadyCancelled:\"هاد التأكيد تلغا.\",\n    invalidState:\"التأكيد ماشي صحيح.\",\n    tampered:\"الطلب تبدل. عاود بدا التحويل من جديد.\",\n    otpExpired:\"رمز التأكيد سالا الوقت ديالو. عاود طلب التحويل ديالك.\",\n    otpInvalid:\"رمز التأكيد ماشي صحيح. عاود جرب.\",\n    otpTooManyAttempts:\"جربتي بزاف مرات غلط. عاود طلب التحويل ديالك.\"\n  }\n};\nfunction pickT(lang){ return T[lang] || T.fr; }\n\n// WORKFLOW 05 -- proprietaire unique du cycle de vie du brouillon de virement.\n// Operations : STORE (appelee par l'agent 4) | CONFIRM | CANCEL (appelees par le routeur 00 ou le webhook de lien).\nconst crypto = require('crypto');\nconst inp = $input.first().json || {};\nconst store = $getWorkflowStaticData('global');\nif (!store.drafts) store.drafts = {};\nconst now = Date.now();\n\n// Purge des brouillons expires (hygiene : aucune donnee sensible conservee inutilement).\nfor (const k of Object.keys(store.drafts)) {\n  if (store.drafts[k] && store.drafts[k].expiresAt < now - 3600000) delete store.drafts[k];\n}\n\nfunction ko(errorCode, message, status, lang){\n  return [{json: reply({message, sessionId:inp.sessionId||null, correlationId:inp.correlationId||null,\n    intent:'TRANSFER', status:status||'REJECTED', errorCode})}];\n}\n\n// ---------- STORE ----------\nconst s = inp._store || (inp.operation === 'STORE' ? inp : null);\nif (s && s.operation === 'STORE') {\n  const otpExpiresAt = now + (Number(s.otpTtlSeconds || 300) * 1000);\n  store.drafts[s.confirmationId] = {\n    confirmationId:s.confirmationId, idempotencyKey:s.idempotencyKey,\n    draftFingerprint:s.draftFingerprint, sessionId:s.sessionId, taskId:s.taskId,\n    correlationId:s.correlationId, subjectFingerprint:s.subjectFingerprint,\n    transferType: s.transferType || 'BENEFICIARY',\n    payment:s.payment, summary:s.summary, status:'PENDING',\n    createdAt:now, expiresAt: now + (Number(s.ttlSeconds||300) * 1000),\n    paymentId:null, attempts:0,\n    otpCode: s.otpCode || null, otpToken: s.otpToken || null,\n    otpExpiresAt, otpUsed:false, otpAttempts:0, linkVerified:false,\n    language: s.language || 'fr'\n  };\n\n  // Contenu de l'email de validation (multilingue), envoye par le node suivant\n  // ('Send Validation Email'). Construit ICI : c'est le seul endroit qui a\n  // acces a la fois au code OTP, au token de lien et au resume masque.\n  const EMAIL_T = {\n    fr: { subject:'Validation de votre virement bancaire',\n      title:'Validation de votre virement', intro:'Votre demande de virement nécessite une validation.',\n      amountLabel:'Montant', fromLabel:'Compte source', toLabel:'Compte destination', dateLabel:'Date',\n      codeIntro:'Code de validation :', codeNote:\"Ce code est valable 5 minutes et ne peut être utilisé qu'une seule fois.\",\n      button:'Confirmer le virement', footer:\"Si vous n'êtes pas à l'origine de cette demande, ignorez cet email : aucune opération ne sera effectuée.\" },\n    en: { subject:'Validate your bank transfer',\n      title:'Validate your transfer', intro:'Your transfer request needs validation.',\n      amountLabel:'Amount', fromLabel:'Source account', toLabel:'Destination account', dateLabel:'Date',\n      codeIntro:'Validation code:', codeNote:'This code is valid for 5 minutes and can only be used once.',\n      button:'Confirm transfer', footer:'If you did not request this, ignore this email: no operation will be performed.' },\n    ar: { subject:'تأكيد التحويل البنكي الخاص بك',\n      title:'تأكيد التحويل', intro:'يتطلب طلب التحويل الخاص بك تأكيدًا.',\n      amountLabel:'المبلغ', fromLabel:'الحساب المصدر', toLabel:'الحساب الوجهة', dateLabel:'التاريخ',\n      codeIntro:'رمز التأكيد:', codeNote:'هذا الرمز صالح لمدة 5 دقائق ولا يمكن استخدامه إلا مرة واحدة.',\n      button:'تأكيد التحويل', footer:'إذا لم تكن أنت من طلب هذا، تجاهل هذا البريد الإلكتروني: لن يتم تنفيذ أي عملية.' },\n    'ar-MA': { subject:'تأكيد التحويل ديالك',\n      title:'تأكيد التحويل', intro:'الطلب ديالك ديال التحويل خاصو تأكيد.',\n      amountLabel:'المبلغ', fromLabel:'الحساب لي غادي يخرج منه الفلوس', toLabel:'الحساب لي غادي يدخل ليه الفلوس', dateLabel:'التاريخ',\n      codeIntro:'رمز التأكيد:', codeNote:'هاد الرمز صالح 5 دقايق وما كيتستعملش غير مرة وحدة.',\n      button:'أكد التحويل', footer:'إلا ماشي نتا لي طلب هاد الشي، ما تديرش حساب لهاد الإيميل: ما غاديش تتدار حتى عملية.' }\n  };\n  const et = EMAIL_T[s.language] || EMAIL_T.fr;\n  const dateStr = new Date(now).toLocaleString('fr-FR', {timeZone:'Africa/Casablanca'});\n  const base = (typeof $env !== 'undefined' && $env.WEBHOOK_URL) ? String($env.WEBHOOK_URL).replace(/\\/$/,'') : 'http://localhost:5678';\n  const confirmUrl = base + '/webhook/transfer-confirm?confirmationId=' + encodeURIComponent(s.confirmationId) + '&token=' + encodeURIComponent(s.otpToken || '');\n  const toEmail = (typeof $env !== 'undefined' && $env.TRANSFER_OTP_RECIPIENT) ? $env.TRANSFER_OTP_RECIPIENT : 'client@bank-demo.local';\n\n  const html = '<div style=\"font-family:Arial,sans-serif;max-width:480px;margin:auto\">' +\n    '<h2>' + et.title + '</h2>' +\n    '<p>' + et.intro + '</p>' +\n    '<table style=\"width:100%;border-collapse:collapse;margin:16px 0\">' +\n      '<tr><td style=\"color:#666;padding:4px 0\">' + et.amountLabel + '</td><td style=\"text-align:right;font-weight:bold\">' + s.summary.amount + ' ' + s.summary.currency + '</td></tr>' +\n      '<tr><td style=\"color:#666;padding:4px 0\">' + et.fromLabel + '</td><td style=\"text-align:right\">' + s.summary.sourceAccountLabel + '</td></tr>' +\n      '<tr><td style=\"color:#666;padding:4px 0\">' + et.toLabel + '</td><td style=\"text-align:right\">' + s.summary.beneficiaryLabel + '</td></tr>' +\n      '<tr><td style=\"color:#666;padding:4px 0\">' + et.dateLabel + '</td><td style=\"text-align:right\">' + dateStr + '</td></tr>' +\n    '</table>' +\n    '<p>' + et.codeIntro + '</p>' +\n    '<p style=\"font-size:32px;font-weight:bold;letter-spacing:6px;text-align:center;background:#f2f2f2;padding:12px;border-radius:8px\">' + s.otpCode + '</p>' +\n    '<p style=\"color:#888;font-size:12px\">' + et.codeNote + '</p>' +\n    '<p style=\"text-align:center;margin:24px 0\">' +\n      '<a href=\"' + confirmUrl + '\" style=\"background:#0a5;color:white;padding:12px 24px;text-decoration:none;border-radius:6px;display:inline-block\">' + et.button + '</a>' +\n    '</p>' +\n    '<p style=\"color:#aaa;font-size:11px\">' + et.footer + '</p>' +\n  '</div>';\n\n  const text = et.title + '\\n' + et.intro + '\\n\\n' +\n    et.amountLabel + ': ' + s.summary.amount + ' ' + s.summary.currency + '\\n' +\n    et.fromLabel + ': ' + s.summary.sourceAccountLabel + '\\n' +\n    et.toLabel + ': ' + s.summary.beneficiaryLabel + '\\n' +\n    et.dateLabel + ': ' + dateStr + '\\n\\n' +\n    et.codeIntro + ' ' + s.otpCode + '\\n' + et.codeNote + '\\n\\n' +\n    et.button + ': ' + confirmUrl + '\\n\\n' + et.footer;\n\n  return [{json: Object.assign({}, inp, {_stored:true,\n    _emailPayload:{ toEmail:toEmail, subject:et.subject, html:html, text:text }})}];\n}\n\n// ---------- Verification via lien de confirmation (webhook e-mail) ----------\n// Ne DECLENCHE JAMAIS l'execution : aucun JWT n'accompagne un simple clic de\n// lien. Elle marque seulement le brouillon comme \"verifie par lien\", ce qui\n// dispense l'utilisateur de retaper le code une fois revenu, authentifie,\n// dans l'application/le chat pour confirmer pour de vrai.\nif (inp.operation === 'VERIFY_LINK') {\n  const cid = inp.confirmationId;\n  const d0 = cid && store.drafts[cid];\n  if (!d0) return [{json:{ _linkResult:'NOT_FOUND' }}];\n  const otpExp0 = d0.otpExpiresAt || d0.expiresAt;\n  if (otpExp0 < now || d0.status !== 'PENDING') return [{json:{ _linkResult:'EXPIRED' }}];\n  if (!inp.token || !d0.otpToken || inp.token !== d0.otpToken) return [{json:{ _linkResult:'INVALID' }}];\n  d0.linkVerified = true;\n  return [{json:{ _linkResult:'OK', language: d0.language || 'fr' }}];\n}\n\n// ---------- CONFIRM / CANCEL ----------\nconst confirmationId = inp.confirmationId;\nif (!confirmationId) return ko('CONFIRMATION_MISSING', T.fr.notFound);\nconst d = store.drafts[confirmationId];\nif (!d) return ko('CONFIRMATION_NOT_FOUND', T.fr.notFound);\nconst lang = d.language || 'fr';\nconst t = pickT(lang);\nif (d.sessionId !== inp.sessionId) return ko('CONFIRMATION_SESSION_MISMATCH', t.invalid, 'FORBIDDEN');\nif (d.subjectFingerprint && inp.subjectFingerprint && d.subjectFingerprint !== inp.subjectFingerprint)\n  return ko('CONFIRMATION_USER_MISMATCH', t.invalid, 'FORBIDDEN');\n\n// Annulation explicite : aucun appel de paiement, jamais.\nif (inp.intent === 'PAYMENT_CANCELLATION' || inp.confirmed === false) {\n  d.status = 'CANCELLED';\n  return [{json: reply({message:t.cancelled,\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER', status:'CANCELLED'})}];\n}\nif (inp.confirmed !== true) return ko('CONFIRMATION_NOT_CONFIRMED', t.notConfirmed, 'AWAITING_CONFIRMATION');\nif (!inp.authenticationPresent || !inp._authToken)\n  return [{json: reply({message:t.authRequired,\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'AUTH_REQUIRED', requiresAuthentication:true,\n    action:{type:'GO_TO_LOGIN', label:t.loginLabel}, errorCode:'AUTH_REQUIRED'})}];\n\nif (d.expiresAt < now) { d.status = 'EXPIRED';\n  return ko('CONFIRMATION_EXPIRED', t.expired); }\nif (d.status === 'EXECUTED')\n  return [{json: reply({message:t.alreadyExecuted,\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'EXECUTED', data:{paymentId:d.paymentId}, errorCode:'CONFIRMATION_ALREADY_USED'})}];\nif (d.status === 'EXECUTING') return ko('CONFIRMATION_IN_PROGRESS', t.inProgress, 'IN_PROGRESS');\nif (d.status === 'CANCELLED') return ko('CONFIRMATION_CANCELLED', t.alreadyCancelled);\nif (d.status !== 'PENDING') return ko('CONFIRMATION_INVALID_STATE', t.invalidState);\n\n// 🆕 Second facteur OBLIGATOIRE : code recu par email OU lien de confirmation\n// deja verifie. Seuls les brouillons crees APRES ce correctif portent un otpCode.\nif (d.otpCode) {\n  const otpExp = d.otpExpiresAt || d.expiresAt;\n  if (otpExp < now) return ko('OTP_EXPIRED', t.otpExpired);\n  const tokenOk = !!(inp.otpToken && d.otpToken && inp.otpToken === d.otpToken);\n  const linkOk = d.linkVerified === true;\n  const codeOk = !!(inp.otpCode && d.otpCode && String(inp.otpCode).trim() === d.otpCode);\n  if (!tokenOk && !linkOk && !codeOk) {\n    d.otpAttempts = (d.otpAttempts || 0) + 1;\n    if (d.otpAttempts >= 5) { d.status = 'FAILED'; d.lastError = 'OTP_TOO_MANY_ATTEMPTS';\n      return ko('OTP_TOO_MANY_ATTEMPTS', t.otpTooManyAttempts); }\n    return ko('OTP_INVALID', t.otpInvalid, 'AWAITING_CONFIRMATION');\n  }\n  d.otpUsed = true;\n}\n\n// Le brouillon n'a pas ete altere depuis le resume presente a l'utilisateur.\nconst canonical = d.transferType === 'OWN_ACCOUNTS'\n  ? JSON.stringify({s:d.payment.fromAccountId, dst:d.payment.toAccountId,\n      a:Number(d.payment.amount), c:d.payment.currency, sess:d.sessionId})\n  : JSON.stringify({s:d.payment.fromAccountId, b:d.payment.beneficiaryId,\n      a:Number(d.payment.amount), c:d.payment.currency, sess:d.sessionId});\nif (crypto.createHash('sha256').update(canonical).digest('hex') !== d.draftFingerprint)\n  return ko('DRAFT_TAMPERED', t.tampered);\n\n// Transition atomique PENDING -> EXECUTING : bloque le double clic / la double confirmation.\nd.status = 'EXECUTING'; d.attempts = (d.attempts || 0) + 1; d.executingAt = now;\n\nreturn [{json:{ _execute:true, confirmationId, sessionId:inp.sessionId, correlationId:inp.correlationId,\n  idempotencyKey:d.idempotencyKey, payment:d.payment, summary:d.summary, transferType:d.transferType,\n  language:lang, _authToken:inp._authToken }}];\n"
       },
-      "id": "cf11b1ee-dcf0-4105-9f74-50146b2ab075",
+      "id": "c2327a04-9071-4e26-8429-99632efb1a66",
       "name": "Draft State Machine",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        -480,
-        128
+        -272,
+        176
       ],
-      "notes": "Machine a etats du brouillon (PENDING/EXECUTING/EXECUTED/CANCELLED/FAILED/EXPIRED). Stockage : $getWorkflowStaticData -- stockage technique n8n, JAMAIS une base bancaire."
+      "notes": "Machine a etats du brouillon (PENDING/EXECUTING/EXECUTED/CANCELLED/FAILED/EXPIRED). Stockage : $getWorkflowStaticData -- stockage technique n8n, JAMAIS une base bancaire.",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -51,26 +52,26 @@
         "looseTypeValidation": true,
         "options": {}
       },
-      "id": "4ea54163-f43c-4331-b57e-41f477f93d1c",
+      "id": "c3d12e29-e5c1-46fa-b453-caee10d399fd",
       "name": "IF Store Operation",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        -240,
-        128
+        -32,
+        176
       ]
     },
     {
       "parameters": {
         "jsCode": "\n// STORE : rien a renvoyer au frontend, on rend la main a l'agent 4.\nreturn [{json: $input.first().json}];\n"
       },
-      "id": "e9339aa3-a1b7-4c83-9966-0ce8f77ed41d",
+      "id": "8e86284f-bf33-45b2-ae61-5c4bbd7be906",
       "name": "Return Stored",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        0,
-        0
+        208,
+        48
       ]
     },
     {
@@ -98,13 +99,13 @@
         "looseTypeValidation": true,
         "options": {}
       },
-      "id": "81907176-f19b-4f1a-9f86-212995e9e233",
+      "id": "f5bbe295-8b7f-4746-b028-60bda92de7ba",
       "name": "IF Execute Payment",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        0,
-        240
+        208,
+        288
       ]
     },
     {
@@ -126,7 +127,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({jsonrpc:\"2.0\", id:1, method:\"initialize\", params:{protocolVersion:\"2024-11-05\", capabilities:{}, clientInfo:{name:\"n8n-banking-transfer\", version:\"1.0\"}}}) }}",
+        "jsonBody": "={{ JSON.stringify({\n  jsonrpc: \"2.0\",\n  id: 1,\n  method: \"initialize\",\n  params: {\n    protocolVersion: \"2024-11-05\",\n    capabilities: {},\n    clientInfo: {\n      name: \"n8n-banking-transfer\",\n      version: \"1.0\"\n    }\n  }\n}) }}",
         "options": {
           "response": {
             "response": {
@@ -137,13 +138,13 @@
           "timeout": 20000
         }
       },
-      "id": "9f33d3b0-bb04-4c8b-8f31-d6cb81a23071",
+      "id": "68fb3dfa-8604-4e31-a9c4-30af8df84731",
       "name": "MCP Initialize 05",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        240,
-        192
+        448,
+        240
       ],
       "retryOnFail": false,
       "onError": "continueRegularOutput"
@@ -152,14 +153,15 @@
       "parameters": {
         "jsCode": "\nconst r = $input.first().json || {};\nconst h = r.headers || {};\nconst sid = h['mcp-session-id'] || h['Mcp-Session-Id'] || null;\nconst prev = $('Draft State Machine').first().json;\nreturn [{json: Object.assign({}, prev, {mcpSessionId: sid})}];\n"
       },
-      "id": "dc675062-47b9-41f0-bab5-380df7490709",
+      "id": "d2143e7d-b302-480c-90e6-bf8007a9b768",
       "name": "Extract MCP Session 05",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        480,
-        192
-      ]
+        688,
+        240
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -184,7 +186,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({jsonrpc:\"2.0\", id:2, method:\"tools/call\", params:{\n  name: \"createPayment\",\n  arguments: {\n    bearerToken: $json._authToken,\n    fromAccountId: $json.payment.fromAccountId,\n    beneficiaryId: $json.payment.beneficiaryId,\n    amount: $json.payment.amount\n  }\n}}) }}",
+        "jsonBody": "={{ (function(){\n  var p = $json.payment;\n  var params;\n  if (p.toAccountId != null) {\n    params = { name: \"createOwnTransfer\", arguments: { bearerToken: $json._authToken, fromAccountId: p.fromAccountId, toAccountId: p.toAccountId, amount: p.amount } };\n  } else {\n    params = { name: \"createPayment\", arguments: { bearerToken: $json._authToken, fromAccountId: p.fromAccountId, beneficiaryId: p.beneficiaryId, amount: p.amount } };\n  }\n  return JSON.stringify({ jsonrpc: \"2.0\", id: 2, method: \"tools/call\", params: params });\n})() }}",
         "options": {
           "response": {
             "response": {
@@ -195,46 +197,147 @@
           "timeout": 30000
         }
       },
-      "id": "5689c6a5-6243-4f85-8ac2-69273a895796",
+      "id": "5f34378f-564b-428d-a0e8-166cf175935a",
       "name": "MCP Create Payment",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        720,
-        192
+        928,
+        240
       ],
       "retryOnFail": false,
       "onError": "continueRegularOutput",
-      "notes": "SEUL appel d'ecriture de toute l'architecture. Le JWT part uniquement ici, dans l'appel technique MCP. Une seule tentative : aucun retry automatique (retryOnFail=false) pour eviter toute double execution."
+      "notes": "SEUL appel d'ecriture de toute l'architecture. Le JWT part uniquement ici, dans l'appel technique MCP. Une seule tentative : aucun retry automatique (retryOnFail=false) pour eviter toute double execution. Branche createPayment (beneficiaire) / createOwnTransfer (comptes propres) selon la forme de 'payment'."
     },
     {
       "parameters": {
-        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nfunction parseMcp(raw){\n  if(raw==null) return null;\n  const t = typeof raw === 'string' ? raw : JSON.stringify(raw);\n  for(const line of t.split(/\\r?\\n/)){\n    const s = line.trim();\n    if(!s) continue;\n    const j = s.startsWith('data:') ? s.slice(5).trim() : (s.startsWith('{') ? s : null);\n    if(!j) continue;\n    try { return JSON.parse(j); } catch(e) {}\n  }\n  return null;\n}\nfunction mcpText(env){\n  const c = env && env.result && env.result.content;\n  if(Array.isArray(c) && c.length && typeof c[0].text === 'string') return c[0].text;\n  return null;\n}\n\n// Resultat REEL du service de paiement. Aucun faux succes n'est jamais fabrique ici.\nconst prev = $('Extract MCP Session 05').first().json;\nconst store = $getWorkflowStaticData('global');\nconst d = store.drafts && store.drafts[prev.confirmationId];\nconst raw = $input.first().json;\nconst env = parseMcp(raw && raw.body !== undefined ? raw.body : raw);\nconst txt = mcpText(env);\n\nfunction fail(errorCode, message){\n  if (d) { d.status = 'FAILED'; d.lastError = errorCode; }\n  return [{json: reply({message, sessionId:prev.sessionId, correlationId:prev.correlationId,\n    intent:'TRANSFER', status:'FAILED', errorCode})}];\n}\n\nif (txt === null) return fail('MONEY_SERVER_UNAVAILABLE',\n  \"Le service de paiement est momentanément indisponible. Aucun virement n'a été effectué. Réessayez dans quelques instants.\");\nif (/HTTP 401/.test(txt)) return fail('JWT_INVALID',\"Votre session a expiré. Aucun virement n'a été effectué.\");\nif (/HTTP 403/.test(txt)) return fail('ACCESS_DENIED',\"Ce compte ne vous appartient pas. Aucun virement n'a été effectué.\");\nif (/HTTP 400/.test(txt)) return fail('BENEFICIARY_NOT_FOUND',\"Le bénéficiaire est introuvable. Aucun virement n'a été effectué.\");\nif (/Action refusee par l'application/.test(txt)) return fail('PAYMENT_REJECTED',\n  \"L'opération a été refusée par votre banque. Aucun virement n'a été effectué.\");\n\nlet payment = null; try { payment = JSON.parse(txt); } catch(e) { payment = null; }\nif (!payment || payment.id == null) return fail('PAYMENT_UNCONFIRMED',\n  \"Le résultat de l'opération n'a pas pu être confirmé. Aucun succès ne peut être garanti : vérifiez la page « Virements » avant de réessayer.\");\n\n// Succes REEL uniquement : identifiant de paiement renvoye par le service.\nif (d) { d.status = 'EXECUTED'; d.paymentId = payment.id; d.executedAt = Date.now(); }\nreturn [{json: reply({\n  message:\"Votre virement de \" + prev.summary.amount + \" \" + prev.summary.currency +\n          \" vers \" + prev.summary.beneficiaryLabel + \" a bien été enregistré.\",\n  sessionId:prev.sessionId, correlationId:prev.correlationId, intent:'TRANSFER',\n  status:'EXECUTED', data:{paymentId:payment.id, status:payment.status || null},\n  sources:[{type:'MCP', ref:'createPayment'}]})}];\n"
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\nfunction parseMcp(raw){\n  if(raw==null) return null;\n  const t = typeof raw === 'string' ? raw : JSON.stringify(raw);\n  for(const line of t.split(/\\r?\\n/)){\n    const s = line.trim();\n    if(!s) continue;\n    const j = s.startsWith('data:') ? s.slice(5).trim() : (s.startsWith('{') ? s : null);\n    if(!j) continue;\n    try { return JSON.parse(j); } catch(e) {}\n  }\n  return null;\n}\nfunction mcpText(env){\n  const c = env && env.result && env.result.content;\n  if(Array.isArray(c) && c.length && typeof c[0].text === 'string') return c[0].text;\n  return null;\n}\n\nconst T = {\n  fr: { unavailable:\"Le service de paiement est momentanément indisponible. Aucun virement n'a été effectué. Réessayez dans quelques instants.\",\n        jwtInvalid:\"Votre session a expiré. Aucun virement n'a été effectué.\",\n        accessDenied:\"Ce compte ne vous appartient pas. Aucun virement n'a été effectué.\",\n        destNotFound:\"Le compte ou le bénéficiaire est introuvable. Aucun virement n'a été effectué.\",\n        rejected:\"L'opération a été refusée par votre banque. Aucun virement n'a été effectué.\",\n        unconfirmed:\"Le résultat de l'opération n'a pas pu être confirmé. Aucun succès ne peut être garanti : vérifiez la page « Virements » avant de réessayer.\",\n        success:function(a,c,from,to){return \"Votre virement de \" + a + \" \" + c + \" depuis \" + from + \" vers \" + to + \" a bien été enregistré.\";} },\n  en: { unavailable:\"The payment service is temporarily unavailable. No transfer was performed. Please try again shortly.\",\n        jwtInvalid:\"Your session has expired. No transfer was performed.\",\n        accessDenied:\"This account does not belong to you. No transfer was performed.\",\n        destNotFound:\"The account or beneficiary could not be found. No transfer was performed.\",\n        rejected:\"The operation was rejected by your bank. No transfer was performed.\",\n        unconfirmed:\"The result of the operation could not be confirmed. Success cannot be guaranteed: check the \\\"Transfers\\\" page before retrying.\",\n        success:function(a,c,from,to){return \"Your transfer of \" + a + \" \" + c + \" from \" + from + \" to \" + to + \" has been recorded.\";} },\n  ar: { unavailable:\"خدمة الدفع غير متاحة مؤقتًا. لم يتم تنفيذ أي تحويل. يرجى المحاولة بعد قليل.\",\n        jwtInvalid:\"انتهت صلاحية جلستك. لم يتم تنفيذ أي تحويل.\",\n        accessDenied:\"هذا الحساب لا يخصك. لم يتم تنفيذ أي تحويل.\",\n        destNotFound:\"تعذر العثور على الحساب أو المستفيد. لم يتم تنفيذ أي تحويل.\",\n        rejected:\"تم رفض العملية من طرف بنكك. لم يتم تنفيذ أي تحويل.\",\n        unconfirmed:\"تعذر تأكيد نتيجة العملية. لا يمكن ضمان النجاح: تحقق من صفحة «التحويلات» قبل إعادة المحاولة.\",\n        success:function(a,c,from,to){return \"تم تسجيل تحويلك بمبلغ \" + a + \" \" + c + \" من \" + from + \" إلى \" + to + \".\";} },\n  'ar-MA': { unavailable:\"خدمة الأداء ماشي خدامة دابا. ما تدار حتى تحويل. عاود جرب من بعد شوية.\",\n        jwtInvalid:\"الجلسة ديالك سالات. ما تدار حتى تحويل.\",\n        accessDenied:\"هاد الحساب ماشي ديالك. ما تدار حتى تحويل.\",\n        destNotFound:\"ما لقيناش الحساب ولا المستفيد. ما تدار حتى تحويل.\",\n        rejected:\"البنك ديالك رفض هاد العملية. ما تدار حتى تحويل.\",\n        unconfirmed:\"ما قدرناش نتأكدو من نتيجة العملية. ما يمكناش نضمنو النجاح: شوف صفحة «التحويلات» قبل ما تعاود.\",\n        success:function(a,c,from,to){return \"التحويل ديالك ب \" + a + \" \" + c + \" من \" + from + \" ل \" + to + \" تسجل.\";} }\n};\nfunction pickT(lang){ return T[lang] || T.fr; }\n\n// Resultat REEL du service de paiement. Aucun faux succes n'est jamais fabrique ici.\nconst prev = $('Extract MCP Session 05').first().json;\nconst t = pickT(prev.language || 'fr');\nconst store = $getWorkflowStaticData('global');\nconst d = store.drafts && store.drafts[prev.confirmationId];\nconst raw = $input.first().json;\n// '.body' OU '.data' selon la configuration du node HTTP Request (voir le\n// meme correctif applique a 'Build A2A Draft' dans le workflow 03).\nconst rawBody = raw && (raw.body !== undefined ? raw.body : (raw.data !== undefined ? raw.data : raw));\nconst env = parseMcp(rawBody);\nconst txt = mcpText(env);\n\nfunction fail(errorCode, message){\n  if (d) { d.status = 'FAILED'; d.lastError = errorCode; }\n  return [{json: reply({message, sessionId:prev.sessionId, correlationId:prev.correlationId,\n    intent:'TRANSFER', status:'FAILED', errorCode})}];\n}\n\nif (txt === null) return fail('MONEY_SERVER_UNAVAILABLE', t.unavailable);\nif (/HTTP 401/.test(txt)) return fail('JWT_INVALID', t.jwtInvalid);\nif (/HTTP 403/.test(txt)) return fail('ACCESS_DENIED', t.accessDenied);\nif (/HTTP 400/.test(txt)) return fail('BENEFICIARY_NOT_FOUND', t.destNotFound);\nif (/Action refusee par l'application/.test(txt)) return fail('PAYMENT_REJECTED', t.rejected);\n\nlet payment = null; try { payment = JSON.parse(txt); } catch(e) { payment = null; }\nif (!payment || payment.id == null) return fail('PAYMENT_UNCONFIRMED', t.unconfirmed);\n\n// Succes REEL uniquement : identifiant de paiement renvoye par le service.\nif (d) { d.status = 'EXECUTED'; d.paymentId = payment.id; d.executedAt = Date.now(); }\nreturn [{json: reply({\n  message: t.success(prev.summary.amount, prev.summary.currency, prev.summary.sourceAccountLabel, prev.summary.beneficiaryLabel),\n  sessionId:prev.sessionId, correlationId:prev.correlationId, intent:'TRANSFER',\n  status:'EXECUTED', data:{paymentId:payment.id, status:payment.status || null},\n  sources:[{type:'MCP', ref: prev.transferType === 'OWN_ACCOUNTS' ? 'createOwnTransfer' : 'createPayment'}]})}];\n"
       },
-      "id": "814867c9-a7d2-44c2-9a6e-3db0be7cc6fa",
+      "id": "41390862-3272-4056-ab3c-913011b0a3cf",
       "name": "Handle Payment Result",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        960,
-        192
-      ]
+        1168,
+        240
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "jsCode": "// Loop over input items and add a new field called 'myNewField' to \n\nreturn $input.all();"
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// Point de sortie COMMUN pour toute reponse qui n'est ni un STORE ni une\n// execution de paiement (annulation, erreur de validation OTP, lien deja\n// verifie, etc.) -- et pour toute defaillance imprevue plus haut dans la\n// chaine : 'Draft State Machine', 'Extract MCP Session 05' et 'Handle\n// Payment Result' portent maintenant onError:continueRegularOutput, donc un\n// echec s'y transforme en objet {error:...} qui retombe ICI via les branches\n// FALSE successives (aucun de _linkResult/_stored/_execute n'y figure).\n// Sans ce garde-fou, ce {error:...} mal forme aurait remonte tel quel au\n// routeur -- un format de reponse invalide, contraire au contrat reply().\nconst items = $input.all();\nconst j = items.length ? items[0].json : {};\nconst looksLikeInternalFailure = j.intent === undefined && j.status === undefined && j.error !== undefined;\nif (looksLikeInternalFailure) {\n  return [{json: reply({\n    message: \"Une erreur technique est survenue pendant la confirmation de votre virement. Vérifiez la page « Virements » avant de réessayer : si l'opération n'y figure pas, aucun virement n'a été effectué.\",\n    sessionId: j.sessionId || null,\n    correlationId: j.correlationId || null,\n    status: 'FAILED',\n    errorCode: 'CONFIRMATION_INTERNAL_ERROR'\n  })}];\n}\nreturn items;\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        240,
-        416
+        448,
+        464
       ],
-      "id": "7c57aee2-e2ea-4e41-a4cb-70460d8acda7",
+      "id": "bc30a3f1-15f1-4724-afce-0f11daf0053a",
       "name": "Return Non-Executable Confirmation"
+    },
+    {
+      "parameters": {
+        "path": "transfer-confirm",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "38a69553-43b4-4462-aeaf-1dd98c289873",
+      "name": "Webhook Transfer Confirm",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -512,
+        528
+      ],
+      "webhookId": "3480e8bc-a944-4c7b-ad84-b52b1d08a877",
+      "notes": "Point d'entree du lien de confirmation en un clic envoye par email. GET /webhook/transfer-confirm?confirmationId=...&token=... Ne declenche JAMAIS l'execution du virement (aucun JWT dans un simple clic de lien) : marque seulement le brouillon comme verifie, l'utilisateur doit revenir authentifie dans l'app/le chat pour confirmer pour de vrai."
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = ($input.first().json && $input.first().json.query) || {};\nreturn [{json:{ operation:'VERIFY_LINK', confirmationId: q.confirmationId || null, token: q.token || null }}];\n"
+      },
+      "id": "4fa214be-1147-406f-a2bc-1382da8ad432",
+      "name": "Adapt Link Verify Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._linkResult !== undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "ca42d809-dd2d-4f74-a245-5fe750412140",
+      "name": "IF Link Verification",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -32,
+        -32
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $input.first().json || {};\nconst lang = r.language || 'fr';\nconst PAGES = {\n  fr: { OK: {title:'Code confirmé', body:\"Votre code de validation a été vérifié. Retournez dans l'application ou le chat bancaire, déjà connecté, pour finaliser la confirmation de votre virement.\"},\n        EXPIRED: {title:'Lien expiré', body:\"Ce lien de confirmation a expiré ou le virement a déjà été traité. Veuillez relancer votre demande de virement depuis l'application.\"},\n        INVALID: {title:'Lien invalide', body:\"Ce lien de confirmation n'est pas valide.\"},\n        NOT_FOUND: {title:'Introuvable', body:\"Cette demande de virement n'existe plus.\"} },\n  en: { OK: {title:'Code confirmed', body:'Your validation code has been verified. Return to the app or the banking chat, already signed in, to finalize your transfer confirmation.'},\n        EXPIRED: {title:'Link expired', body:'This confirmation link has expired or the transfer was already processed. Please start your transfer request again from the app.'},\n        INVALID: {title:'Invalid link', body:'This confirmation link is not valid.'},\n        NOT_FOUND: {title:'Not found', body:'This transfer request no longer exists.'} },\n  ar: { OK: {title:'تم تأكيد الرمز', body:'تم التحقق من رمز التأكيد الخاص بك. عد إلى التطبيق أو المحادثة البنكية، وأنت متصل بالفعل، لإتمام تأكيد التحويل.'},\n        EXPIRED: {title:'انتهت صلاحية الرابط', body:'انتهت صلاحية رابط التأكيد هذا أو تمت معالجة التحويل بالفعل. يرجى إعادة طلب التحويل من التطبيق.'},\n        INVALID: {title:'رابط غير صالح', body:'رابط التأكيد هذا غير صالح.'},\n        NOT_FOUND: {title:'غير موجود', body:'لم يعد طلب التحويل هذا موجودًا.'} },\n  'ar-MA': { OK: {title:'تأكد الرمز', body:'تأكد رمز التأكيد ديالك. رجع للتطبيق ولا للشات البنكي، راك ديجا داخل، باش تكمل تأكيد التحويل ديالك.'},\n        EXPIRED: {title:'الرابط سالا', body:'هاد رابط التأكيد سالا الوقت ديالو ولا التحويل تصاوب من قبل. عاود طلب التحويل ديالك من التطبيق.'},\n        INVALID: {title:'رابط ماشي صحيح', body:'هاد رابط التأكيد ماشي صحيح.'},\n        NOT_FOUND: {title:'ماشي موجود', body:'هاد الطلب ديال التحويل ماعادش موجود.'} }\n};\nconst P = PAGES[lang] || PAGES.fr;\nconst page = P[r._linkResult] || P.INVALID;\nconst html = '<!doctype html><html><head><meta charset=\"utf-8\">' +\n  '<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">' +\n  '<title>' + page.title + '</title></head>' +\n  '<body style=\"font-family:Arial,sans-serif;max-width:480px;margin:60px auto;text-align:center;color:#222\">' +\n  '<h2>' + page.title + '</h2><p>' + page.body + '</p></body></html>';\nreturn [{json:{ html }}];\n"
+      },
+      "id": "1343132d-6aad-4b68-ac64-734cb48e1753",
+      "name": "Render Link Confirmation Page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "d49836be-2534-4530-919c-8e19beaa6ba7",
+      "name": "Respond Link Page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        -32
+      ]
     }
   ],
-  "pinData": {},
   "connections": {
     "Execute Sub-workflow Trigger": {
       "main": [
@@ -251,7 +354,7 @@
       "main": [
         [
           {
-            "node": "IF Store Operation",
+            "node": "IF Link Verification",
             "type": "main",
             "index": 0
           }
@@ -326,19 +429,74 @@
           }
         ]
       ]
+    },
+    "IF Link Verification": {
+      "main": [
+        [
+          {
+            "node": "Render Link Confirmation Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF Store Operation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render Link Confirmation Page": {
+      "main": [
+        [
+          {
+            "node": "Respond Link Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Transfer Confirm": {
+      "main": [
+        [
+          {
+            "node": "Adapt Link Verify Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Adapt Link Verify Input": {
+      "main": [
+        [
+          {
+            "node": "Draft State Machine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
+  "pinData": {},
   "active": true,
   "settings": {
     "executionOrder": "v1",
     "binaryMode": "separate",
-    "availableInMCP": false
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
   },
-  "versionId": "74e93d44-089f-4382-9c3f-f65d45ce4bba",
+  "versionId": "e0cea246-35c1-49fb-8bd9-40487a7ea7f4",
   "meta": {
-    "instanceId": "e0502e3352065d674fec19f4ce4fdce3d968ea8eee99deb9364ddc65ba26aa10"
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
   },
   "nodeGroups": [],
-  "id": "S3GiCfgLuuwugEQy",
+  "id": "gbJovU2xjz6v3uAT",
   "tags": []
 }

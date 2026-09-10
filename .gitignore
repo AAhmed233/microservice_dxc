@@ -28,3 +28,6 @@ Thumbs.db
 
 # Backups locaux (dumps de donnees, jamais dans le repo)
 backups/
+
+# Dependances npm locales (reinstallees par le Dockerfile n8n a chaque build)
+n8n/custom-modules/*/node_modules/

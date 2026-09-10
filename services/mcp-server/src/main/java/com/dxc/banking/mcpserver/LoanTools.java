@@ -35,4 +35,10 @@ public class LoanTools {
 
     private record LoanRequestBody(Long accountId, BigDecimal principal, BigDecimal annualInterestRate, Integer termMonths) {
     }
+
+    @McpTool(description = "Liste les prets de l'utilisateur du token. Lecture seule. Aucun identifiant n'est requis : le service determine lui-meme les comptes du porteur du token et ne renvoie que les prets qui lui appartiennent.")
+    public String listMyLoans(
+            @McpToolParam(description = "Token JWT de l'utilisateur au nom duquel l'action est executee", required = true) String bearerToken) {
+        return gatewayClient.get("/loans", bearerToken);
+    }
 }

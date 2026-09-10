@@ -12,7 +12,7 @@ import java.math.BigDecimal;
 @Entity
 public class Payment {
 
-    public enum Status { PENDING, SENT }
+    public enum Status { PENDING, SENT, FAILED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -59,5 +59,9 @@ public class Payment {
 
     public void markSent() {
         this.status = Status.SENT;
+    }
+
+    public void markFailed() {
+        this.status = Status.FAILED;
     }
 }

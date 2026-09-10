@@ -1,0 +1,10 @@
+{
+  "name": "email-service",
+  "version": "1.0.0",
+  "description": "Service d'envoi des emails de validation de virement (Nodemailer), utilise par les workflows n8n BANKING-CHAT-04/05.",
+  "main": "index.js",
+  "private": true,
+  "dependencies": {
+    "nodemailer": "^6.9.0"
+  }
+}

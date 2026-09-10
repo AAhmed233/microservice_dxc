@@ -24,8 +24,14 @@ public class SecurityConfig {
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
+        // Restreint a l'origine reelle du frontend : un wildcard "*" combine a
+        // allowCredentials(true) acceptait des requetes credentiallees depuis
+        // N'IMPORTE QUEL site (incoherent avec auth-service, qui restreint deja
+        // correctement). HAProxy applique de toute facon ses propres en-tetes
+        // CORS pour le trafic normal ; ceci est la defense en profondeur pour
+        // le cas ou ce service serait un jour appele directement.
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(List.of("*"));
+        configuration.setAllowedOrigins(List.of("http://localhost:8091"));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);

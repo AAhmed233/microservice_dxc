@@ -34,4 +34,23 @@ public class PaymentTools {
 
     private record PaymentRequestBody(Long fromAccountId, Long beneficiaryId, BigDecimal amount) {
     }
+
+    @McpTool(description = "Cree un virement ENTRE DEUX COMPTES DU MEME UTILISATEUR (pas de beneficiaire). Refuse si le compte source ou le compte destination n'appartient pas a l'utilisateur du token, si les deux comptes sont identiques, ou si le montant depasse la limite autorisee.")
+    public String createOwnTransfer(
+            @McpToolParam(description = "Token JWT de l'utilisateur au nom duquel l'action est executee", required = true) String bearerToken,
+            @McpToolParam(description = "Identifiant du compte source (doit appartenir a l'utilisateur)", required = true) Long fromAccountId,
+            @McpToolParam(description = "Identifiant du compte destination (doit appartenir au MEME utilisateur)", required = true) Long toAccountId,
+            @McpToolParam(description = "Montant du virement", required = true) BigDecimal amount) {
+        return gatewayClient.post("/payments/own-transfer", bearerToken,
+                new OwnTransferRequestBody(fromAccountId, toAccountId, amount));
+    }
+
+    private record OwnTransferRequestBody(Long fromAccountId, Long toAccountId, BigDecimal amount) {
+    }
+
+    @McpTool(description = "Liste les virements de l'utilisateur du token (emis et recus). Lecture seule. Aucun identifiant n'est requis : le service determine lui-meme les comptes du porteur du token et ne renvoie que les virements qui le concernent.")
+    public String listMyPayments(
+            @McpToolParam(description = "Token JWT de l'utilisateur au nom duquel l'action est executee", required = true) String bearerToken) {
+        return gatewayClient.get("/payments", bearerToken);
+    }
 }

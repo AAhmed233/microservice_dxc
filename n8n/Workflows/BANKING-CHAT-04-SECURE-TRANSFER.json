@@ -1,0 +1,246 @@
+{
+  "name": "BANKING-CHAT-04-SECURE-TRANSFER",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e184df05-ac0a-46cc-999f-039b54954d0e",
+      "name": "Execute Sub-workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -944,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Contrat de reponse commun a TOUS les workflows.\nfunction reply(o){return {\n  message: o.message || \"\",\n  sessionId: o.sessionId || null,\n  correlationId: o.correlationId || null,\n  intent: o.intent || \"UNKNOWN\",\n  status: o.status || \"COMPLETED\",\n  requiresAuthentication: o.requiresAuthentication === true,\n  action: o.action || null,\n  data: o.data === undefined ? null : o.data,\n  sources: o.sources || [],\n  errorCode: o.errorCode || null\n};}\n\n// Detection de langue condensee (fr/en/ar/ar-MA) : Agent 4 ne recoit pas le\n// pipeline complet de detection de l'agent 3, seulement 'originalMessage'\n// (transmis en plus par 'Build A2A Draft'). Volontairement compact : les\n// messages techniques rares (erreurs A2A internes) restent en francais,\n// seuls les messages reellement vus par l'utilisateur sont traduits.\nfunction detectLang(text){\n  const s = String(text||'');\n  if (!s.trim()) return 'fr';\n  const arabicCount = (s.match(/[\\u0600-\\u06ff]/g)||[]).length;\n  const latinCount = (s.match(/[A-Za-z\\u00c0-\\u024f]/g)||[]).length;\n  if (arabicCount > 0 && arabicCount >= latinCount) {\n    const darijaMarkers = ['\\u062f\\u064a\\u0627\\u0644\\u064a','\\u062f\\u064a\\u0627\\u0644\\u0643','\\u0648\\u0627\\u0634','\\u0628\\u063a\\u064a\\u062a','\\u0641\\u064a\\u0646','\\u0634\\u062d\\u0627\\u0644','\\u0643\\u0627\\u064a\\u0646','\\u062f\\u0627\\u0628\\u0627','\\u0628\\u0632\\u0627\\u0641','\\u062e\\u0635\\u0646\\u064a','\\u0639\\u0637\\u064a\\u0646\\u064a','\\u0631\\u0627\\u0647','\\u0645\\u0627\\u0634\\u064a','\\u0647\\u0627\\u062f','\\u062a\\u0627\\u0646\\u064a','\\u0646\\u0635\\u064a\\u0641\\u0637','\\u062d\\u0648\\u0644'];\n    const hit = darijaMarkers.some(function(w){ return s.indexOf(w) !== -1; });\n    return hit ? 'ar-MA' : 'ar';\n  }\n  const norm = s.toLowerCase();\n  const darijaLatin = ['ch7al','chhal','shhal','bghit','dyali','dyal','3ndi','fin','wach','nsift','nsayft','3afak','safi','bzaf','daba','flous'];\n  if (darijaLatin.some(function(w){ return norm.indexOf(w) !== -1; })) return 'ar-MA';\n  const pad = ' ' + norm + ' ';\n  const enWords = [' the ',' my ',' transfer',' account',' balance',' want ',' please',' from ',' to '];\n  const frWords = [' le ',' la ',' mon ',' virement',' compte',' solde',' je ',' veux ',' vers ',' depuis '];\n  let enScore = 0, frScore = 0;\n  for (const w of enWords) if (pad.indexOf(w) !== -1) enScore++;\n  for (const w of frWords) if (pad.indexOf(w) !== -1) frScore++;\n  return enScore > frScore ? 'en' : 'fr';\n}\n\nconst T = {\n  fr: {\n    invalid:\"Demande de virement invalide.\",\n    unauthorized:\"Demande de virement non autorisée.\",\n    authRequired:\"Cette demande nécessite une authentification. Veuillez vous connecter pour continuer.\",\n    loginLabel:\"Se connecter\", confirmLabel:\"Confirmer le virement\",\n    missing:function(list){return \"Il manque des informations pour préparer ce virement : \" + list.join(', ') + \".\";},\n    currencyNotAllowed:\"Cette devise n'est pas autorisée.\",\n    beneficiaryNotValidated:\"Le bénéficiaire n'a pas pu être validé.\",\n    accountNotAccessible:\"Ce compte ne vous est pas accessible.\",\n    sameAccount:\"Le compte source et le compte destination doivent être différents.\",\n    otpSent:function(a,c,s,d){return \"Un email de confirmation vous a été envoyé pour valider votre virement de \" + a + \" \" + c + \" depuis \" + s + \" vers \" + d +\n      \". Cliquez sur le lien reçu par email, ou répondez avec le code à 6 chiffres qu'il contient (valable 5 minutes).\";}\n  },\n  en: {\n    invalid:\"Invalid transfer request.\",\n    unauthorized:\"This transfer request is not authorised.\",\n    authRequired:\"This request requires authentication. Please sign in to continue.\",\n    loginLabel:\"Sign in\", confirmLabel:\"Confirm transfer\",\n    missing:function(list){return \"Some information is missing to prepare this transfer: \" + list.join(', ') + \".\";},\n    currencyNotAllowed:\"This currency is not allowed.\",\n    beneficiaryNotValidated:\"The beneficiary could not be validated.\",\n    accountNotAccessible:\"This account is not accessible to you.\",\n    sameAccount:\"The source and destination accounts must be different.\",\n    otpSent:function(a,c,s,d){return \"A confirmation email has been sent to validate your transfer of \" + a + \" \" + c + \" from \" + s + \" to \" + d +\n      \". Click the link in the email, or reply with the 6-digit code it contains (valid for 5 minutes).\";}\n  },\n  ar: {\n    invalid:\"طلب التحويل غير صالح.\",\n    unauthorized:\"طلب التحويل هذا غير مصرح به.\",\n    authRequired:\"يتطلب هذا الطلب تسجيل الدخول. يرجى تسجيل الدخول للمتابعة.\",\n    loginLabel:\"تسجيل الدخول\", confirmLabel:\"تأكيد التحويل\",\n    missing:function(list){return \"تنقص بعض المعلومات لإعداد هذا التحويل: \" + list.join('، ') + \".\";},\n    currencyNotAllowed:\"هذه العملة غير مسموح بها.\",\n    beneficiaryNotValidated:\"تعذر التحقق من المستفيد.\",\n    accountNotAccessible:\"لا يمكنك الوصول إلى هذا الحساب.\",\n    sameAccount:\"يجب أن يكون الحساب المصدر والحساب الوجهة مختلفين.\",\n    otpSent:function(a,c,s,d){return \"تم إرسال بريد إلكتروني للتأكيد من أجل التحقق من تحويلك بمبلغ \" + a + \" \" + c + \" من \" + s + \" إلى \" + d +\n      \". انقر على الرابط في البريد الإلكتروني، أو أجب برمز الـ 6 أرقام الموجود فيه (صالح لمدة 5 دقائق).\";}\n  },\n  'ar-MA': {\n    invalid:\"طلب التحويل ماشي صحيح.\",\n    unauthorized:\"ما عندكش الحق فهاد التحويل.\",\n    authRequired:\"هاد الطلب خاصو تسجيل الدخول. دخل عافاك باش تكمل.\",\n    loginLabel:\"دخل\", confirmLabel:\"أكد التحويل\",\n    missing:function(list){return \"خاصك تعطيني هاد المعلومات باش نوجد هاد التحويل: \" + list.join('، ') + \".\";},\n    currencyNotAllowed:\"هاد العملة ماشي مقبولة.\",\n    beneficiaryNotValidated:\"ما قدرتش نتأكد من المستفيد.\",\n    accountNotAccessible:\"ما عندكش الحق على هاد الحساب.\",\n    sameAccount:\"خاص الحساب لي غادي تسيفط منه يكون مختلف على الحساب لي غادي تسيفط ليه.\",\n    otpSent:function(a,c,s,d){return \"تصيفطلك إيميل ديال التأكيد باش تأكد التحويل ديالك ب \" + a + \" \" + c + \" من \" + s + \" ل \" + d +\n      \". دوز على الرابط لي كاين فالإيميل، ولا جاوب بالرمز ديال 6 أرقام لي فيه (صالح 5 دقايق).\";}\n  }\n};\n\n// AGENT 4 -- virements UNIQUEMENT. N'EXECUTE RIEN ICI : prepare, genere le\n// code de validation par email, et attend la confirmation (workflow 05).\nconst inp = $input.first().json || {};\nconst a2a = inp._a2a;\nconst ALLOWED_CURRENCIES = ['MAD','EUR','USD'];\nconst lang = detectLang(inp.originalMessage || (a2a && a2a.originalMessage) || '');\nconst t = T[lang] || T.fr;\n\nfunction ko(errorCode, message, status){\n  return [{json: reply({message, sessionId: inp.sessionId || (a2a && a2a.sessionId) || null,\n    correlationId: inp.correlationId || (a2a && a2a.correlationId) || null,\n    intent:'TRANSFER', status: status || 'REJECTED', errorCode})}];\n}\n\n// ---- 1. Validation INTEGRALE du message A2A (le message n'autorise jamais a lui seul) ----\nif (!a2a || typeof a2a !== 'object') return ko('A2A_INVALID', t.invalid);\nif (a2a.protocolVersion !== '1.0') return ko('A2A_VERSION', t.invalid);\nif (a2a.sourceAgent !== 'banking-read-agent') return ko('A2A_SOURCE_FORBIDDEN', t.unauthorized, 'FORBIDDEN');\nif (a2a.targetAgent !== 'secure-transfer-agent') return ko('A2A_TARGET_FORBIDDEN', t.unauthorized, 'FORBIDDEN');\nif (a2a.intent !== 'CREATE_TRANSFER') return ko('A2A_INTENT', t.invalid);\nif (!a2a.taskId || !a2a.correlationId || !a2a.sessionId) return ko('A2A_IDS', t.invalid);\nif (a2a.correlationId !== inp.correlationId) return ko('A2A_CORRELATION', t.invalid);\nif (a2a.sessionId !== inp.sessionId) return ko('A2A_SESSION', t.invalid);\n\n// ---- 2. Aucun secret ne doit transiter dans l'A2A ----\nconst flat = JSON.stringify(a2a);\nif (/eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}/.test(flat)) return ko('A2A_SECRET_LEAK', t.invalid);\nif (/\"(bearerToken|token|jwt|password|apiKey|api_key)\"\\s*:/i.test(flat)) return ko('A2A_SECRET_LEAK', t.invalid);\n\n// ---- 3. Contexte d'authentification ----\nif (!a2a.authenticationContext || a2a.authenticationContext.authenticationPresent !== true) {\n  return [{json: reply({message:t.authRequired,\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'AUTH_REQUIRED', requiresAuthentication:true,\n    action:{type:'GO_TO_LOGIN', label:t.loginLabel}, errorCode:'AUTH_REQUIRED'})}];\n}\nif (!inp._authToken) return ko('AUTH_REQUIRED', t.authRequired, 'AUTH_REQUIRED');\n\n// ---- 4. L'agent 4 REFAIT les controles sensibles (il ne fait pas confiance a l'agent 3) ----\n// 🆕 Deux formes de paymentDraft possibles : beneficiaire (existant, inchange)\n// ou compte-a-compte (a2a.transferType === 'OWN_ACCOUNTS', nouveau).\nconst d = a2a.paymentDraft || {};\nconst amount = Number(d.amount);\nconst isOwnTransfer = a2a.transferType === 'OWN_ACCOUNTS';\n\nconst missing = [];\nif (d.sourceAccountId == null) missing.push('sourceAccountId');\nif (isOwnTransfer) {\n  if (d.destinationAccountId == null) missing.push('destinationAccountId');\n} else {\n  if (d.beneficiaryId == null) missing.push('beneficiaryId');\n}\nif (!isFinite(amount) || amount <= 0) missing.push('amount');\nif (missing.length) {\n  return [{json: reply({message:t.missing(missing),\n    sessionId:inp.sessionId, correlationId:inp.correlationId, intent:'TRANSFER',\n    status:'NEEDS_INPUT', errorCode:'MISSING_FIELDS', data:{missingFields:missing}})}];\n}\n\nconst currency = d.currency || 'MAD';\nif (!ALLOWED_CURRENCIES.includes(currency)) return ko('CURRENCY_NOT_ALLOWED', t.currencyNotAllowed);\n\nif (isOwnTransfer) {\n  if (String(d.sourceAccountId) === String(d.destinationAccountId)) return ko('SAME_ACCOUNT', t.sameAccount);\n  if (a2a.checks && a2a.checks.sourceAccountAccessible !== true) return ko('ACCOUNT_NOT_ACCESSIBLE', t.accountNotAccessible);\n  if (a2a.checks && a2a.checks.destinationAccountAccessible !== true) return ko('ACCOUNT_NOT_ACCESSIBLE', t.accountNotAccessible);\n} else {\n  if (a2a.checks && a2a.checks.beneficiaryValidated !== true) return ko('BENEFICIARY_NOT_VALIDATED', t.beneficiaryNotValidated);\n  if (a2a.checks && a2a.checks.sourceAccountAccessible !== true) return ko('ACCOUNT_NOT_ACCESSIBLE', t.accountNotAccessible);\n}\n\n// ---- 5. Resume DETERMINISTE + confirmationId + cle d'idempotence + empreinte ----\nconst crypto = require('crypto');\nconst confirmationId = 'cnf-' + crypto.randomBytes(16).toString('hex');\nconst idempotencyKey = 'idem-' + crypto.randomBytes(16).toString('hex');\n\n// 🆕 Second facteur OBLIGATOIRE : code de validation a 6 chiffres envoye par\n// email (workflow 05). otpToken = jeton pour le lien de confirmation en un\n// clic (webhook), distinct du code a 6 chiffres saisissable depuis le chat ;\n// les deux verifient la MEME confirmation, a usage unique, avec expiration.\nconst otpCode = String(crypto.randomInt(0, 1000000)).padStart(6, '0');\nconst otpToken = crypto.randomBytes(24).toString('hex');\nconst OTP_TTL_SECONDS = 300;\n\n// Empreinte du brouillon : toute modification ulterieure invalide la confirmation.\nconst canonical = isOwnTransfer\n  ? JSON.stringify({s:d.sourceAccountId, dst:d.destinationAccountId, a:amount, c:currency, sess:a2a.sessionId})\n  : JSON.stringify({s:d.sourceAccountId, b:d.beneficiaryId, a:amount, c:currency, sess:a2a.sessionId});\nconst draftFingerprint = crypto.createHash('sha256').update(canonical).digest('hex');\n\nconst disp = a2a.display || {};\nconst summary = {amount, currency,\n  sourceAccountLabel: disp.sourceAccountLabel || 'Compte principal',\n  beneficiaryLabel: disp.beneficiaryLabel || 'Bénéficiaire'};\n\nreturn [{json:{\n  _store:{ operation:'STORE', confirmationId, idempotencyKey, draftFingerprint,\n    sessionId:a2a.sessionId, taskId:a2a.taskId, correlationId:a2a.correlationId,\n    subjectFingerprint:a2a.authenticationContext.subjectFingerprint || null,\n    transferType: isOwnTransfer ? 'OWN_ACCOUNTS' : 'BENEFICIARY',\n    payment: isOwnTransfer\n      ? { fromAccountId:d.sourceAccountId, toAccountId:d.destinationAccountId, amount, currency }\n      : { fromAccountId:d.sourceAccountId, beneficiaryId:d.beneficiaryId, amount, currency },\n    summary, ttlSeconds:300,\n    otpCode, otpToken, otpTtlSeconds: OTP_TTL_SECONDS, otpUsed:false, otpAttempts:0,\n    language: lang },\n  _reply: reply({\n    message: t.otpSent(amount, currency, summary.sourceAccountLabel, summary.beneficiaryLabel),\n    sessionId:a2a.sessionId, correlationId:a2a.correlationId, intent:'TRANSFER',\n    status:'AWAITING_CONFIRMATION',\n    action:{type:'CONFIRM_PAYMENT', label:t.confirmLabel},\n    data:{ confirmationId, paymentSummary:summary, otpRequired:true, otpExpiresInSeconds: OTP_TTL_SECONDS }})\n}}];\n"
+      },
+      "id": "cf52bf32-2728-4a90-a191-40b9e0224e77",
+      "name": "Validate A2A And Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        288
+      ],
+      "notes": "Agent 4 = SEUL agent autorise a executer un virement, et il ne le fait PAS ici : il prepare, resume, et attend la confirmation explicite (workflow 05)."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._store !== undefined }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "0a9055f8-3dc7-4b8f-bcb7-1dbdb1dd70db",
+      "name": "IF Draft Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -464,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "gbJovU2xjz6v3uAT",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/gbJovU2xjz6v3uAT",
+          "cachedResultName": "BANKING-CHAT-05-TRANSFER-CONFIRMATION"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "6c06aace-3f85-4373-bacc-507400714eab",
+      "name": "Store Draft Via 05",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "notes": "Persistance du brouillon deleguee au workflow 05, proprietaire unique de l'etat (un seul magasin => pas d'etat divergent entre workflows)."
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst j = $input.first().json || {};\n// Le brouillon est persiste par le workflow 05 (proprietaire unique de l'etat).\nreturn [{json: j._reply ? j._reply : j}];\n"
+      },
+      "id": "bcc9d023-6c1f-4cf2-bc66-3ce51ea847b2",
+      "name": "Return Awaiting Confirmation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        256,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst { sendTransferValidationEmail } = require('email-service');\n\nconst input = $input.first().json || {};\nconst store = input._store;\nconst reply = input._reply;\n\n// Pas de brouillon a envoyer (chemin d'erreur amont deja traite ailleurs) : relai tel quel.\nif (!store) {\n  return [{ json: input }];\n}\n\nconst base = (typeof $env !== 'undefined' && $env.WEBHOOK_URL)\n  ? String($env.WEBHOOK_URL).replace(/\\/$/, '')\n  : 'http://localhost:5678';\nconst confirmUrl = base + '/webhook/transfer-confirm?confirmationId=' + encodeURIComponent(store.confirmationId) +\n  '&token=' + encodeURIComponent(store.otpToken || '');\n\n// Aucun champ email n'existe sur les utilisateurs (JWT/app_user) : destinataire\n// de test unique configurable par variable d'environnement.\nconst toEmail = (typeof $env !== 'undefined' && $env.TRANSFER_OTP_RECIPIENT)\n  ? $env.TRANSFER_OTP_RECIPIENT\n  : ((typeof $env !== 'undefined') ? ($env.EMAIL_FROM || $env.SMTP_FROM) : null);\n\nconst userName = store.subjectFingerprint ? String(store.subjectFingerprint).replace(/^user:/, '') : 'Client';\n\ntry {\n  const info = await sendTransferValidationEmail({\n    env: (typeof $env !== 'undefined') ? $env : process.env,\n    toEmail,\n    userName,\n    amount: store.summary.amount,\n    currency: store.summary.currency,\n    sourceLabel: store.summary.sourceAccountLabel,\n    destLabel: store.summary.beneficiaryLabel,\n    code: store.otpCode,\n    confirmUrl,\n    expiresMinutes: Math.round((store.otpTtlSeconds || 300) / 60),\n    language: store.language || 'fr'\n  });\n\n  console.log('[agent4][email] envoye a=' + toEmail + ' messageId=' + info.messageId);\n  return [{ json: Object.assign({}, input, { _emailSent: true, _emailMessageId: info.messageId }) }];\n} catch (e) {\n  // 🔒 Aucune execution sans email : si l'envoi echoue, on ne cree MEME PAS le\n  // brouillon (pas d'appel a 'Store Draft Via 05'). Un virement PENDING qu'on\n  // ne peut jamais confirmer (email jamais recu) serait pire qu'un echec net.\n  console.log('[agent4][email] ECHEC envoi a=' + toEmail + ' erreur=' + e.message);\n  return [{ json: {\n    _emailSent: false,\n    _reply: {\n      message: \"Impossible d'envoyer l'email de validation. Le virement n'a pas été préparé. Réessayez dans quelques instants.\",\n      sessionId: reply ? reply.sessionId : null,\n      correlationId: reply ? reply.correlationId : null,\n      intent: 'TRANSFER',\n      status: 'FAILED',\n      requiresAuthentication: false,\n      action: null,\n      data: null,\n      sources: [],\n      errorCode: 'EMAIL_SEND_FAILED'\n    }\n  } }];\n}\n"
+      },
+      "id": "c002a6c6-d0ed-421e-9894-0d0fd509d632",
+      "name": "Send Validation Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -288,
+        160
+      ],
+      "notes": "Envoie l'email de validation via Nodemailer (module local 'email-service', require('email-service') autorise par NODE_FUNCTION_ALLOW_EXTERNAL). Remplace l'ancien node Email natif de n8n : plus besoin de credential SMTP a creer dans l'UI, tout passe par les variables d'environnement SMTP_*/EMAIL_FROM."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json._emailSent === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "2ea65ed2-ddaf-466d-960b-502f6bcd7727",
+      "name": "IF Email Sent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -128,
+        320
+      ],
+      "notes": "🔒 Ne jamais executer sans confirmation email : si l'envoi a echoue (branche FALSE), on ne cree MEME PAS le brouillon aupres du workflow 05 -- retour direct d'une erreur EMAIL_SEND_FAILED."
+    }
+  ],
+  "connections": {
+    "Execute Sub-workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate A2A And Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate A2A And Prepare": {
+      "main": [
+        [
+          {
+            "node": "IF Draft Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Draft Valid": {
+      "main": [
+        [
+          {
+            "node": "Send Validation Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Draft Via 05": {
+      "main": [
+        [
+          {
+            "node": "Return Awaiting Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Validation Email": {
+      "main": [
+        [
+          {
+            "node": "IF Email Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Email Sent": {
+      "main": [
+        [
+          {
+            "node": "Store Draft Via 05",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Awaiting Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "4d6b1590-2a06-4735-964b-85d1b15b4899",
+  "meta": {},
+  "nodeGroups": [],
+  "id": "0VTBHjm9GxXmkcfz",
+  "tags": []
+}

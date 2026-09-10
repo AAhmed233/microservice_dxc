@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -43,6 +44,25 @@ public class AccountsClient {
                     .body(AccountLookupDto.class);
             return Optional.ofNullable(dto);
         } catch (HttpClientErrorException.NotFound e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Solde actuel du compte, lu en temps reel aupres d'accounts-service.
+     * Utilise UNIQUEMENT pour un premier controle synchrone et informatif :
+     * le controle AUTORITAIRE (sous verrou, contre les conditions de course)
+     * reste dans AccountBalanceService.applyPayment cote accounts-service.
+     */
+    public Optional<BigDecimal> currentBalance(Long accountId, String bearerToken) {
+        try {
+            AccountBalanceDto dto = restClient.get()
+                    .uri("/accounts/{id}", accountId)
+                    .header("Authorization", "Bearer " + bearerToken)
+                    .retrieve()
+                    .body(AccountBalanceDto.class);
+            return dto == null ? Optional.empty() : Optional.ofNullable(dto.balance());
+        } catch (HttpClientErrorException.NotFound | HttpClientErrorException.Forbidden e) {
             return Optional.empty();
         }
     }
